@@ -7,6 +7,7 @@ import {
 } from '../../services/companyAccessCredentials';
 import { openSunatAccessUrl, openSunatLoginPage, sunatAccessFallback, SUNAT_TARGETS, type SunatAccessTarget } from '../../utils/sunatSol';
 import Alert from '../../components/ui/Alert';
+import { canOfferEdge, edgeProtocolUrl, sunatBridgeUrl } from '../../utils/sunatBridge';
 
 type Props = {
   row: CompanyAccessCredentialRow;
@@ -117,6 +118,9 @@ function ManualAccessPanel({ row, target, label, error }: { row: CompanyAccessCr
  * abre en una pestaña nueva y entra directo al panel. Si falla, el servidor permite un par de reintentos (uno menos que
  * el límite de SUNAT para no bloquear la clave) y después la ventana muestra las claves SOL con botones de copiar y el
  * acceso al login de SUNAT para entrar a mano.
+ *
+ * Para tener dos accesos a la vez (SUNAT guarda una sola sesión por navegador) se puede abrir en Edge o copiar el enlace para
+ * otro navegador (ver utils/sunatBridge.ts).
  */
 const SunatAccessModal = ({ row, target = 'sunat', onClose }: Props) => {
   const label = SUNAT_TARGETS[target].label;
@@ -124,6 +128,7 @@ const SunatAccessModal = ({ row, target = 'sunat', onClose }: Props) => {
   const [attempt, setAttempt] = useState(0);
   const [copied, setCopied] = useState(false);
   const [showDetail, setShowDetail] = useState(false);
+  const [askedEdge, setAskedEdge] = useState(false);
   const goRef = useRef<HTMLButtonElement | null>(null);
 
   // Una sola petición por apertura/reintento: cada una hace un login real en SUNAT, y repetirla (p. ej.
@@ -143,6 +148,7 @@ const SunatAccessModal = ({ row, target = 'sunat', onClose }: Props) => {
     setPhase({ kind: 'loading' });
     setCopied(false);
     setShowDetail(false);
+    setAskedEdge(false);
     companyAccessCredentialsService
       .sunatAccess(row.company_id, target)
       .then((r) => {
@@ -172,10 +178,20 @@ const SunatAccessModal = ({ row, target = 'sunat', onClose }: Props) => {
     onClose();
   };
 
+  /** El enlace que se lleva a otro navegador: pasa por la página intermedia, que cierra allá la sesión anterior. */
+  const bridgeUrl = phase.kind === 'ready' ? sunatBridgeUrl(phase.url, target) : '';
+
+  const openInEdge = () => {
+    if (!bridgeUrl) return;
+    // La ventana no se cierra: si el equipo no abre Edge, el enlace sigue a mano para copiarlo.
+    window.location.href = edgeProtocolUrl(bridgeUrl);
+    setAskedEdge(true);
+  };
+
   const copyLink = async () => {
-    if (phase.kind !== 'ready') return;
+    if (!bridgeUrl) return;
     try {
-      await navigator.clipboard.writeText(phase.url);
+      await navigator.clipboard.writeText(bridgeUrl);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -224,21 +240,22 @@ const SunatAccessModal = ({ row, target = 'sunat', onClose }: Props) => {
         {phase.kind === 'ready' ? (
           <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
             <div className="flex items-center justify-between">
-              <span className="text-2xs font-semibold uppercase tracking-wide text-slate-500">Enlace de acceso directo</span>
+              <span className="text-2xs font-semibold uppercase tracking-wide text-slate-500">Enlace para otro navegador</span>
               <span className="rounded-md bg-red-50 px-2 py-0.5 text-2xs font-semibold text-red-600">Vence en pocos minutos</span>
             </div>
             <div className="mt-2 flex items-center gap-2">
               <input
                 readOnly
-                value={phase.url}
-                aria-label={`Enlace de acceso directo a ${label}`}
+                value={bridgeUrl}
+                aria-label={`Enlace para abrir ${label} en otro navegador`}
                 onFocus={(e) => e.currentTarget.select()}
                 className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600"
               />
               <button
                 type="button"
                 onClick={() => void copyLink()}
-                aria-label="Copiar enlace"
+                aria-label="Copiar enlace para otro navegador"
+                title="Copiar"
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
               >
                 <i className={`fas ${copied ? 'fa-check text-green-600' : 'fa-copy'}`} aria-hidden />
@@ -246,8 +263,14 @@ const SunatAccessModal = ({ row, target = 'sunat', onClose }: Props) => {
             </div>
             <p className="mt-2 text-2xs text-slate-500">
               <i className="fas fa-circle-info mr-1" aria-hidden />
-              Funciona una sola vez. Úselo ahora y no lo comparta: da acceso completo a {label} de esta empresa.
+              Cópielo y péguelo en la barra del otro navegador. Funciona una sola vez; no lo comparta: da acceso completo a {label} de
+              esta empresa.
             </p>
+            {askedEdge ? (
+              <p className="mt-2 text-xs font-medium text-slate-700" role="status">
+                Si el navegador pregunta, permita abrir Microsoft Edge; allí pulse «Entrar a {label}».
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -286,6 +309,12 @@ const SunatAccessModal = ({ row, target = 'sunat', onClose }: Props) => {
           <button type="button" onClick={onClose} className="rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100">
             Cerrar
           </button>
+          {phase.kind === 'ready' && canOfferEdge() ? (
+            <button type="button" onClick={openInEdge} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <i className="fab fa-edge mr-1.5" aria-hidden />
+              Abrir en Edge
+            </button>
+          ) : null}
           {phase.kind !== 'error' ? (
             <button
               ref={goRef}

@@ -34,6 +34,7 @@ import Users from './pages/Users';
 import UserForm from './pages/UserForm';
 import RolePermissions from './pages/RolePermissions';
 import Login from './pages/Login';
+import OpenSunatBridge from './pages/OpenSunatBridge';
 import ModuleComingSoon from './pages/ModuleComingSoon';
 import ToolUnderConstruction from './pages/tools/ToolUnderConstruction';
 import ExchangeRates from './pages/finance/ExchangeRates';
@@ -123,6 +124,8 @@ function App() {
     <Router>
       <Routes>
         <Route path="/login" element={<Login />} />
+        {/* Pública a propósito: se abre en otro navegador, donde no hay sesión (ver pages/OpenSunatBridge.tsx). */}
+        <Route path="/abrir-sunat" element={<OpenSunatBridge />} />
         
         <Route element={<ProtectedRoute />}>
           <Route path="/" element={<Layout />}>
