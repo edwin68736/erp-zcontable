@@ -209,9 +209,11 @@ const SunatInboxDetailPage = ({ workspace }: SunatInboxDetailPageProps) => {
           <dt className="text-slate-500">Resumen semana</dt>
           <dd>
             <span
-              className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${mailboxStatusBadgeClass(detail.summary_status)}`}
+              className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                detail.suspendida ? 'bg-purple-100 text-purple-900' : detail.no_corresponde ? 'bg-slate-200 text-slate-700' : mailboxStatusBadgeClass(detail.summary_status)
+              }`}
             >
-              {mailboxStatusLabel(detail.summary_status)}
+              {detail.suspendida ? 'Suspendida' : detail.no_corresponde ? 'No corresponde' : mailboxStatusLabel(detail.summary_status)}
             </span>
           </dd>
         </dl>
@@ -222,7 +224,9 @@ const SunatInboxDetailPage = ({ workspace }: SunatInboxDetailPageProps) => {
           <h2 className="text-sm font-semibold text-slate-800">Capturas de la semana</h2>
           <p className="text-xs text-slate-500 mt-0.5">{weekContextLabel}</p>
           <p className="text-xs text-slate-500 mt-1">
-            {canUpload
+            {detail.suspendida || detail.no_corresponde
+              ? 'Solo consulta: en este periodo no se puede registrar nada.'
+              : canUpload
               ? 'Suba PDF o imagen por buzón (SUNAT / SUNAFIL). Use Ver para previsualizar o Descargar para guardar el archivo.'
               : 'Revise las capturas. Solo el asistente puede subir archivos; el supervisor puede verificar.'}
           </p>

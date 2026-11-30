@@ -591,14 +591,14 @@ const PreliminarVentasDetailPage = ({ workspace }: PreliminarVentasDetailPagePro
           </p>
         </div>
 
-        <div>
+        <fieldset disabled={!canUpdate || formLocked}>
           <p className="text-xs font-medium text-slate-500 mb-1">Tasa(s) de IGV aplicable(s)</p>
           <LiquidacionIgvAplicableToggle
             rates={rateSelection}
             companyIgvRate={companyIgvRate}
             onChange={(next) => patchRecord({ igv_aplicable_18: next.includes(18), igv_aplicable_105: next.includes(10.5) })}
           />
-        </div>
+        </fieldset>
 
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm">
