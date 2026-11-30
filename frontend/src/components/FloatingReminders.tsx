@@ -12,7 +12,7 @@ import TodayCalendarReminder from './calendar/TodayCalendarReminder';
 const FloatingReminders = () => {
   const [solOpen, setSolOpen] = useState(false);
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-toast flex max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] flex-col items-end gap-3 sm:bottom-6 sm:max-h-[calc(100dvh-3rem)] sm:right-6">
+    <div className="floating-reminders pointer-events-none fixed bottom-4 right-4 z-toast flex max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] flex-col items-end gap-3 sm:bottom-6 sm:max-h-[calc(100dvh-3rem)] sm:right-6">
       <div className={solOpen ? 'hidden' : 'contents'}>
         <BuzonUnreadReminder />
         <TodayCalendarReminder />

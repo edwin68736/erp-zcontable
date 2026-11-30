@@ -85,3 +85,8 @@ html[data-density='compact'] th[class*='py-2.5'] {
   .notify-draw { stroke-dashoffset: 0; }
   .long-task-bar { animation: none; transform: none; width: 100%; opacity: 0.4; }
 }
+
+/* Visor de imágenes a pantalla casi completa (FilePreviewModal): sin botones flotantes encima. */
+body[data-full-preview] .floating-reminders {
+  display: none;
+}

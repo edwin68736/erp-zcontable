@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { usePdfObjectUrl } from '../hooks/usePdfObjectUrl';
+import ZoomableImage from './ZoomableImage';
 
 function isPdfUrl(url: string): boolean {
   return url.toLowerCase().split('?')[0].endsWith('.pdf');
@@ -14,7 +15,7 @@ type Props = {
   onDownload?: () => void;
 };
 
-/** Vista previa de PDF o imagen en modal (misma pantalla). */
+/** Vista previa de PDF o imagen en modal (misma pantalla). Las imágenes usan casi toda la pantalla y tienen zoom. */
 export default function FilePreviewModal({ open, url, title = 'Archivo', onClose, onDownload }: Props) {
   const isPdf = !!url && isPdfUrl(url);
   const { blobUrl: pdfBlobUrl, error: pdfError } = usePdfObjectUrl(url, open && isPdf);
@@ -28,10 +29,19 @@ export default function FilePreviewModal({ open, url, title = 'Archivo', onClose
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  // Con una imagen a pantalla casi completa los botones flotantes se esconden (taparían el visor; ver index.css).
+  useEffect(() => {
+    if (!open || !url || isPdf) return;
+    document.body.dataset.fullPreview = 'true';
+    return () => {
+      delete document.body.dataset.fullPreview;
+    };
+  }, [open, url, isPdf]);
+
   if (!open || !url) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-dialog flex items-center justify-center p-4">
+    <div className={`fixed inset-0 z-dialog flex items-center justify-center ${isPdf ? 'p-4' : 'p-2 sm:p-3'}`}>
       <button
         type="button"
         aria-label="Cerrar vista previa"
@@ -42,7 +52,9 @@ export default function FilePreviewModal({ open, url, title = 'Archivo', onClose
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative flex w-full max-w-4xl max-h-[min(92vh,900px)] flex-col rounded-xl bg-white shadow-xl border border-slate-200 overflow-hidden"
+        className={`relative flex w-full flex-col rounded-xl bg-white shadow-xl border border-slate-200 overflow-hidden ${
+          isPdf ? 'max-w-4xl max-h-[min(92vh,900px)]' : 'h-[96vh] max-w-[97vw]'
+        }`}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 border-b border-slate-200">
           <div className="min-w-0 text-sm font-semibold text-slate-800 truncate">{title}</div>
@@ -67,7 +79,7 @@ export default function FilePreviewModal({ open, url, title = 'Archivo', onClose
             </button>
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto p-3 bg-slate-50">
+        <div className={`min-h-0 flex-1 p-3 bg-slate-50 ${isPdf ? 'overflow-auto' : 'flex flex-col'}`}>
           {isPdf ? (
             pdfError ? (
               <p className="py-10 text-center text-sm text-red-600">
@@ -86,7 +98,8 @@ export default function FilePreviewModal({ open, url, title = 'Archivo', onClose
               </p>
             )
           ) : (
-            <img src={url} alt={title} className="mx-auto w-full max-h-[min(70vh,720px)] object-contain rounded-lg bg-white border border-slate-200" />
+            // key: al cambiar de archivo el zoom vuelve a «ajustar».
+            <ZoomableImage key={url} src={url} alt={title} />
           )}
         </div>
       </div>
