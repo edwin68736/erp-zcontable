@@ -90,7 +90,7 @@ const SolKeysFloating = ({ open, onOpenChange }: { open: boolean; onOpenChange: 
                     </button>
                   </div>
                 </div>
-                <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50/50 p-3 sm:p-4">
+                <div className="page-fill-host min-h-0 flex-1 overflow-y-auto bg-slate-50/50 p-3 sm:p-4">
                   <CompanyAccessCredentials />
                 </div>
               </div>

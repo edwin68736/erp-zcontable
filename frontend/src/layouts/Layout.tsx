@@ -189,7 +189,7 @@ const Layout = () => {
           
           <main className="relative z-0 flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar pr-1">
             <div
-              className={`min-h-full rounded-2xl shadow-[0_12px_30px_-18px_rgba(15,23,42,0.35)] border px-2 md:px-5 pt-3 pb-4 ${
+              className={`page-fill-host min-h-full rounded-2xl shadow-[0_12px_30px_-18px_rgba(15,23,42,0.35)] border px-2 md:px-5 pt-3 pb-4 ${
                 hasThemeBg
                   ? 'bg-gradient-to-b from-white/40 to-white/20 backdrop-blur-sm border-slate-200/50'
                   : 'bg-gradient-to-b from-white/70 to-white/40 backdrop-blur border-slate-200/60'

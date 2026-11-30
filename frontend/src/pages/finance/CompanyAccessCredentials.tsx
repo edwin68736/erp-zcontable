@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type InputHTMLAttributes, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { auth } from '../../services/auth';
 import { P } from '../../rbac/codes';
 import Pagination from '../../components/Pagination';
-import { PAGE_WORKSPACE_CLASS } from '../../constants/pageLayout';
+import { PAGE_FILL_CLASS } from '../../constants/pageLayout';
 import { SUNAT_TARGETS, solAccessMissing, type SunatAccessTarget } from '../../utils/sunatSol';
 import SunatAccessModal from '../../components/finance/SunatAccessModal';
 import {
@@ -191,8 +191,7 @@ const FILTER_SECTION_BODY = 'px-2 pb-1.5';
 function filterChipClass(active: boolean, variant: 'default' | 'user' = 'default'): string {
   if (variant === 'user') {
     return [
-      'w-full px-1.5 py-0.5 rounded border text-2xs font-normal leading-snug',
-      'text-left whitespace-normal break-words',
+      'max-w-full truncate px-1.5 py-0.5 rounded border text-2xs font-normal leading-snug',
       active
         ? 'border-primary-400 bg-primary-50 text-primary-800'
         : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50',
@@ -224,7 +223,7 @@ function FilterUserGrid({
       {users.length === 0 ? (
         <p className={`text-2xs text-slate-400 ${FILTER_SECTION_BODY}`}>Sin asignaciones</p>
       ) : (
-        <div className={`grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-1 ${FILTER_SECTION_BODY}`}>
+        <div className={`flex flex-wrap gap-1 ${FILTER_SECTION_BODY}`}>
           {users.map((u) => {
             const active = selectedId === u.user_id;
             const label = (u.username || '').trim() || `#${u.user_id}`;
@@ -316,6 +315,12 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
   // Llave (validar clave SOL) y enchufe (generar credenciales de API) en curso, por empresa.
   const [apiBusy, setApiBusy] = useState<Record<number, 'validate' | 'generate'>>({});
   const canGenerateApi = useMemo(() => auth.hasPermission(P.companyCredentialsSireEdit), []);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  // Al cambiar de página o de filtro la lista se ve desde la primera fila.
+  useEffect(() => {
+    tableScrollRef.current?.scrollTo({ top: 0 });
+  }, [page, perPage, filterAssistantId, filterSupervisorId, filterDig, onlyInactive]);
 
   /** Ingreso directo a SUNAT, Pagos o SUNAFIL con la clave SOL de la fila (pestaña nueva, ver utils/sunatSol.ts). */
   const handleOpenSunat = (row: CompanyAccessCredentialRow, target: SunatAccessTarget = 'sunat') => {
@@ -618,7 +623,7 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
   };
 
   return (
-    <div className={`${PAGE_WORKSPACE_CLASS} !space-y-3`}>
+    <div className={PAGE_FILL_CLASS}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <PageHeading hint={isAssistantView ? 'Empresas asignadas a su alcance operativo.' : undefined}>
           {isAssistantView ? 'Empresas' : 'Claves sol y accesos'}
@@ -724,18 +729,18 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+      <div className="flex flex-wrap items-center gap-3 bg-white rounded-xl border border-slate-200 px-3 py-2 shadow-sm">
         <div className="flex-1 min-w-[200px]">
-          <label className="block text-xs font-medium text-slate-500 mb-1">Buscar</label>
           <input
             type="text"
+            aria-label="Buscar empresa"
             value={q}
             onChange={(e) => {
               setQ(e.target.value);
               setPage(1);
             }}
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-primary-500"
-            placeholder="RUC o razón social (mín. 2 caracteres)…"
+            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-primary-500"
+            placeholder="Buscar por RUC o razón social (mín. 2 caracteres)…"
           />
         </div>
         {canSeeInactive ? (
@@ -764,11 +769,11 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
           Mostrar contraseñas
         </label>
         <div
-          className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-1 shrink-0 min-w-[9.5rem]"
+          className="flex shrink-0 items-baseline gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-1"
           aria-live="polite"
         >
           <p className="text-2xs font-semibold uppercase tracking-wide text-slate-500">Empresas</p>
-          <p className="text-lg font-semibold text-slate-800 tabular-nums leading-tight mt-0.5">
+          <p className="text-base font-semibold text-slate-800 tabular-nums leading-tight">
             {loading ? '—' : total}
           </p>
         </div>
@@ -778,10 +783,11 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
         <Alert variant="error">{error}</Alert>
       ) : null}
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
+      <div className="page-fill-body bg-white rounded-xl border border-slate-200 shadow-sm overflow-clip">
+        {/* Panel de desplazamiento propio: los títulos de columna quedan arriba y solo se mueven las filas. */}
+        <div ref={tableScrollRef} className="page-fill-scroll overflow-x-auto">
           <table className="min-w-[1500px] w-full text-left border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-20">
               <tr>
                 <th colSpan={3} className={TH_GROUP}>
                   Columnas generales
@@ -1009,7 +1015,7 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
             </tbody>
           </table>
         </div>
-        <div className="px-4 sm:px-6 py-4 border-t border-slate-100">
+        <div className="shrink-0 px-4 sm:px-6 py-2 border-t border-slate-100">
           <Pagination
             page={page}
             perPage={perPage}

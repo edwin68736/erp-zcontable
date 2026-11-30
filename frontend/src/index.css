@@ -87,6 +87,30 @@ html[data-density='compact'] th[class*='py-2.5'] {
 }
 
 /* Visor de imágenes a pantalla casi completa (FilePreviewModal): sin botones flotantes encima. */
+/* Página con cabecera fija (PAGE_FILL_CLASS): solo con ventana suficientemente ancha y alta. */
+@media (min-width: 1024px) and (min-height: 600px) {
+  .page-fill-host:has(> .page-fill) {
+    height: 100%;
+  }
+  .page-fill {
+    height: 100%;
+  }
+  .page-fill > * {
+    flex-shrink: 0;
+  }
+  .page-fill > .page-fill-body {
+    flex: 1 1 0;
+    min-height: 16rem;
+    display: flex;
+    flex-direction: column;
+  }
+  .page-fill-body > .page-fill-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+  }
+}
+
 body[data-full-preview] .floating-reminders {
   display: none;
 }
