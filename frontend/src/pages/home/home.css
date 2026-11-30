@@ -5,9 +5,12 @@
   --hm-x: 0;
   --hm-y: 0;
   position: relative;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  /* clip y no hidden: con hidden la barra «Todos mis accesos» no podría quedarse pegada abajo (sticky). */
+  overflow: clip;
   border-radius: 1rem;
-  min-height: calc(100vh - 7.5rem);
+  min-height: calc(100vh - 6rem);
   color: #0f172a;
   /* Imagen de fondo: la primera que exista gana (ver public/home/LEEME.txt). Si no hay ninguna,
      se ve el degradado de abajo. */
@@ -27,9 +30,22 @@
   position: relative;
   z-index: 2;
   display: flex;
+  flex: 1 0 auto;
   flex-wrap: wrap;
+  align-content: flex-start;
   gap: 16px;
-  padding: 16px;
+  padding: 12px 16px;
+}
+/* «Todos mis accesos»: cerrado queda siempre a la vista, pegado al borde inferior; abierto sigue el flujo de la página. */
+.hm-all {
+  position: relative;
+  z-index: 5;
+  margin: 0 16px 10px;
+  padding: 10px 18px;
+}
+.hm-all:not([open]) {
+  position: sticky;
+  bottom: 8px;
 }
 .hm-stagewrap {
   flex: 999 1 560px;
@@ -39,7 +55,7 @@
 .hm-stage {
   position: relative;
   /* Todo el escenario se calcula con el ancho disponible (cqi = 1 % del ancho del contenedor .hm-stagewrap). */
-  --hm-h: clamp(660px, min(calc(58cqi + 250px), calc(100vh - 8.5rem)), 800px); /* alto del escenario */
+  --hm-h: clamp(500px, min(calc(58cqi + 250px), calc(100vh - 11.5rem)), 800px); /* alto del escenario: cabe junto a la barra de accesos */
   --hm-cy: calc(var(--hm-h) * 0.56); /* centro vertical del robot y del anillo de accesos */
   --hm-rx: min(400px, calc(50cqi - 100px)); /* radio horizontal: la tarjeta (182px) queda siempre dentro del ancho */
   --hm-ry: calc(var(--hm-h) * 0.33); /* radio vertical */
@@ -542,6 +558,13 @@
   }
 }
 
+/* Ventanas bajas: el robot se achica para no chocar con el saludo (los tramos de ancho de abajo pueden achicarlo más). */
+@media (max-height: 780px) {
+  .hm-stage {
+    --hm-s: 0.78;
+  }
+}
+
 /* Los tramos se miden sobre el propio escenario (no la ventana). */
 
 /* Escenario mediano (≈600–860px, p. ej. ventanas de 1100–1366px): el anillo se compacta —
@@ -553,7 +576,7 @@
     --hm-cardw: 150px;
     --hm-gap: 172px;
     --hm-rx: min(400px, calc(50cqi - 82px));
-    --hm-h: clamp(560px, min(calc(58cqi + 180px), calc(100vh - 8.5rem)), 720px);
+    --hm-h: clamp(480px, min(calc(58cqi + 180px), calc(100vh - 11.5rem)), 720px);
   }
   .hm-art {
     display: none;

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Alert from '../../../components/ui/Alert';
 import Button from '../../../components/ui/Button';
 import { exchangeRatesService, type MarketPoint, type MarketRates } from '../../../services/exchangeRates';
 import { chartGeometry, convert, fmtConverted, fmtMarketRate, MARKET_RANGES, parseAmount, sliceRange, type MarketRangeKey } from './marketUi';
 
-const W = 560;
-const H = 165;
+/** Alto del gráfico en píxeles; el ancho es el de su columna (con tope), así las letras no se agrandan con la pantalla. */
+const H = 140;
 
 const dateLabel = (iso: string): string => iso.split('-').reverse().join('/');
 
@@ -19,7 +19,19 @@ function updatedLabel(iso: string): string {
 
 function Chart({ points }: { points: MarketPoint[] }) {
   const [hover, setHover] = useState<number | null>(null);
-  const g = useMemo(() => chartGeometry(points, W, H), [points]);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(560);
+  const g = useMemo(() => chartGeometry(points, W, H), [points, W]);
+  const drawn = g !== null;
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (box.clientWidth > 0) setW(box.clientWidth);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [drawn]);
   if (!g) return <p className="py-12 text-center text-sm text-slate-500">No hay suficientes datos para este rango.</p>;
   const last = g.coords[g.coords.length - 1];
   const hv = hover != null ? g.coords[hover] : null;
@@ -31,8 +43,8 @@ function Chart({ points }: { points: MarketPoint[] }) {
     setHover(best);
   };
   return (
-    <div className="relative">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Gráfico del tipo de cambio" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+    <div ref={boxRef} className="relative">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} className="block" role="img" aria-label="Gráfico del tipo de cambio" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
         {g.yTicks.map((t) => (
           <g key={t.label}>
             <line x1={44} x2={W - 12} y1={t.y} y2={t.y} className="stroke-slate-200" strokeWidth={1} />
@@ -164,7 +176,7 @@ const MarketRate = () => {
             {edited.text.trim() !== '' && Number.isNaN(typed) ? <p className="mt-1.5 text-xs text-amber-700">Escriba un importe válido.</p> : null}
           </div>
 
-          <div className="min-w-0">
+          <div className="min-w-0 max-w-[40rem]">
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex overflow-hidden rounded-lg border border-slate-300" role="group" aria-label="Rango del gráfico">
                 {MARKET_RANGES.map((r, i) => (

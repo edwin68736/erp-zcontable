@@ -147,7 +147,12 @@ const Home = () => {
             </p>
           </div>
         ) : (
-          <details className="hm-white" style={{ position: 'relative', zIndex: 2, margin: '0 16px 16px', padding: '14px 20px' }}>
+          <details
+            className="hm-white hm-all"
+            onToggle={(e) => {
+              if (e.currentTarget.open) e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }}
+          >
             <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700 }}>Todos mis accesos</summary>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginTop: 14 }}>
               {sections.map((section) => (
