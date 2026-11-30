@@ -1,16 +1,15 @@
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import type { SunatInboxCaptureSlot, SunatInboxExportRow, SunatInboxMailboxSide, SunatInboxWeekOption } from '../services/sunatInbox';
+import { mailboxSideStatusLabel, mailboxStatusLabel } from '../components/activity/sunatInboxConfig';
+import { timelinessLabel } from '../components/activity/timelinessConfig';
+import { summarizeMailboxSlots } from './mailboxCaptureUtils';
 
 const DAY_NAMES = ['DOMINGO', 'LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO'];
 
 const HEADER_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
 const HEADER_FONT: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
 const SUPERVISOR_LABEL_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF000000' } };
-const VERIFICADO_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC6EFCE' } };
-const CARGADO_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFE699' } };
-const PENDIENTE_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFC7CE' } };
-const OBSERVADO_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8CBAD' } };
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
   top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
   left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
@@ -18,22 +17,54 @@ const THIN_BORDER: Partial<ExcelJS.Borders> = {
   right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
 };
 
-/** Mismos estados que la celda en pantalla (MailboxCaptureSlotCell / sunatInboxConfig.ts). */
-type SideStatus = 'pendiente' | 'cargado' | 'verificado' | 'observado';
+/**
+ * Paleta de los demás reportes (PDT 601/621, Detracciones…): verde entregado a tiempo, celeste entregado fuera de plazo,
+ * naranja pendiente y rosado suspendida; además rojo vencido (la pantalla lo marca en rojo) y gris «no corresponde».
+ */
+export const MAILBOX_EXCEL_FILL = {
+  aTiempo: 'FFDCFCE7',
+  fueraDePlazo: 'FFE0F2FE',
+  pendiente: 'FFFFEDD5',
+  vencido: 'FFFCA5A5',
+  observado: 'FFFDBA74',
+  suspendida: 'FFFEE2E2',
+  noCorresponde: 'FFE2E8F0',
+} as const;
 
-const STATUS_LABEL: Record<SideStatus, string> = {
-  pendiente: 'PENDIENTE',
-  cargado: 'CARGADO',
-  verificado: 'VERIFICADO',
-  observado: 'OBSERVADO',
-};
+export type MailboxExcelCompanyFlags = { suspendida?: boolean; noCorresponde?: boolean };
 
-const STATUS_FILL: Record<SideStatus, ExcelJS.Fill> = {
-  pendiente: PENDIENTE_FILL,
-  cargado: CARGADO_FILL,
-  verificado: VERIFICADO_FILL,
-  observado: OBSERVADO_FILL,
-};
+/** Texto y color de una captura: el estado y la puntualidad que muestra la lista (dos líneas). Sin color si no tiene plazo. */
+export function mailboxExcelCell(side: SunatInboxMailboxSide | undefined, flags: MailboxExcelCompanyFlags): { text: string; argb?: string } {
+  if (flags.suspendida) return { text: 'SUSPENDIDA', argb: MAILBOX_EXCEL_FILL.suspendida };
+  if (flags.noCorresponde) return { text: 'NO CORRESPONDE', argb: MAILBOX_EXCEL_FILL.noCorresponde };
+
+  const raw = (side?.status ?? '').trim().toLowerCase();
+  const status = ['cargado', 'verificado', 'observado'].includes(raw) ? raw : 'pendiente';
+  const code = side?.timeliness?.timeliness;
+  const statusText = mailboxSideStatusLabel(status);
+  const timelinessText = code ? timelinessLabel(code) : '';
+  const lines = timelinessText && timelinessText !== statusText ? [statusText, timelinessText] : [statusText];
+  const text = lines.join('\n').toUpperCase();
+
+  let argb: string | undefined;
+  if (status === 'observado') argb = MAILBOX_EXCEL_FILL.observado;
+  else if (code === 'on_time') argb = MAILBOX_EXCEL_FILL.aTiempo;
+  else if (code === 'late') argb = MAILBOX_EXCEL_FILL.fueraDePlazo;
+  else if (code === 'missing') argb = MAILBOX_EXCEL_FILL.vencido;
+  else if (code === 'pending') argb = MAILBOX_EXCEL_FILL.pendiente;
+  return { text, argb };
+}
+
+/** El «Resumen» de la fila, igual que la columna de la lista. */
+export function mailboxExcelSummary(slots: SunatInboxCaptureSlot[], flags: MailboxExcelCompanyFlags): string {
+  if (flags.suspendida) return 'SUSPENDIDA';
+  if (flags.noCorresponde) return 'NO CORRESPONDE';
+  return mailboxStatusLabel(summarizeMailboxSlots(slots)).toUpperCase();
+}
+
+function solid(argb: string): ExcelJS.Fill {
+  return { type: 'pattern', pattern: 'solid', fgColor: { argb } };
+}
 
 type ReportColumn = {
   weekStart: string;
@@ -110,16 +141,6 @@ function findSlot(slots: SunatInboxCaptureSlot[] | undefined, slotIndex: number)
   return slots?.find((s) => s.slot_index === slotIndex);
 }
 
-/** Mismo criterio que la grilla en pantalla: usa el status tal cual viene del backend (pendiente por
- * defecto para semanas sin actividad — nunca se omite la empresa/semana). */
-function sideStatus(side?: SunatInboxMailboxSide): SideStatus {
-  const status = (side?.status ?? '').trim().toLowerCase();
-  if (status === 'verificado') return 'verificado';
-  if (status === 'cargado') return 'cargado';
-  if (status === 'observado') return 'observado';
-  return 'pendiente';
-}
-
 function styleCell(cell: ExcelJS.Cell, fill?: ExcelJS.Fill) {
   cell.border = THIN_BORDER;
   cell.alignment = { vertical: 'middle', horizontal: 'center' };
@@ -155,8 +176,8 @@ export async function exportSunatInboxReportExcel(options: {
 
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Buzones SUNAT-SUNAFIL');
-  // NRO, CÓDIGO, RUC, RAZÓN SOCIAL, ASISTENTE — mismas columnas identificatorias que la tabla en pantalla.
-  const fixedCols = 5;
+  // NRO, CÓDIGO, RUC, RAZÓN SOCIAL, ASISTENTE, RESUMEN — mismas columnas que la tabla en pantalla.
+  const fixedCols = 6;
   const totalCols = fixedCols + columns.length * 2;
 
   sheet.mergeCells(1, 1, 1, totalCols);
@@ -218,6 +239,7 @@ export async function exportSunatInboxReportExcel(options: {
     headerRow1.getCell(3).value = 'RUC';
     headerRow1.getCell(4).value = 'RAZÓN SOCIAL';
     headerRow1.getCell(5).value = 'ASISTENTE';
+    headerRow1.getCell(6).value = 'RESUMEN';
     for (let i = 0; i < columns.length; i++) {
       const startCol = fixedCols + i * 2 + 1;
       sheet.mergeCells(rowIdx, startCol, rowIdx, startCol + 1);
@@ -236,7 +258,7 @@ export async function exportSunatInboxReportExcel(options: {
     applyHeaderRow(headerRow2, totalCols);
     rowIdx += 1;
 
-    // Las columnas fijas (NRO, CÓDIGO, RUC, RAZÓN SOCIAL, ASISTENTE) ocupan ambas filas de cabecera.
+    // Las columnas fijas (NRO, CÓDIGO, RUC, RAZÓN SOCIAL, ASISTENTE, RESUMEN) ocupan ambas filas de cabecera.
     for (let c = 1; c <= fixedCols; c++) {
       sheet.mergeCells(rowIdx - 2, c, rowIdx - 1, c);
     }
@@ -252,25 +274,28 @@ export async function exportSunatInboxReportExcel(options: {
       dataRow.getCell(4).alignment = { horizontal: 'left', vertical: 'middle' };
       dataRow.getCell(5).value = row.assistant_username || 'SIN ASIGNAR';
       dataRow.getCell(5).alignment = { horizontal: 'left', vertical: 'middle' };
-      for (let c = 1; c <= 3; c++) styleCell(dataRow.getCell(c));
-      styleCell(dataRow.getCell(4));
-      styleCell(dataRow.getCell(5));
+      const flags = { suspendida: !!row.suspendida, noCorresponde: !!row.no_corresponde };
+      // Suspendida o «No corresponde» colorean toda la fila, como en los demás reportes.
+      const rowArgb = flags.suspendida ? MAILBOX_EXCEL_FILL.suspendida : flags.noCorresponde ? MAILBOX_EXCEL_FILL.noCorresponde : undefined;
+      const rowFill = rowArgb ? solid(rowArgb) : undefined;
+      dataRow.getCell(6).value = mailboxExcelSummary(columns.flatMap((c) => findSlot(row.weeks[c.weekStart], c.slotIndex) ?? []), flags);
+      for (let c = 1; c <= fixedCols; c++) styleCell(dataRow.getCell(c), rowFill);
+      for (const c of [4, 5]) dataRow.getCell(c).alignment = { vertical: 'middle', horizontal: 'left' };
 
       for (let i = 0; i < columns.length; i++) {
         const col = columns[i];
         const slot = findSlot(row.weeks[col.weekStart], col.slotIndex);
-        const sunatStatus = sideStatus(slot?.sunat);
-        const sunafilStatus = sideStatus(slot?.sunafil);
         const startCol = fixedCols + i * 2 + 1;
-        const sunatCell = dataRow.getCell(startCol);
-        const sunafilCell = dataRow.getCell(startCol + 1);
-        sunatCell.value = row.no_corresponde ? 'NO CORRESPONDE' : STATUS_LABEL[sunatStatus];
-        sunafilCell.value = row.no_corresponde ? 'NO CORRESPONDE' : STATUS_LABEL[sunafilStatus];
-        styleCell(sunatCell, row.no_corresponde ? undefined : STATUS_FILL[sunatStatus]);
-        styleCell(sunafilCell, row.no_corresponde ? undefined : STATUS_FILL[sunafilStatus]);
-        sunatCell.font = { bold: true, size: 9 };
-        sunafilCell.font = { bold: true, size: 9 };
+        [slot?.sunat, slot?.sunafil].forEach((side, k) => {
+          const cell = dataRow.getCell(startCol + k);
+          const view = mailboxExcelCell(side, flags);
+          cell.value = view.text;
+          styleCell(cell, view.argb ? solid(view.argb) : undefined);
+          cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+          cell.font = { bold: true, size: 9 };
+        });
       }
+      dataRow.height = 26;
       rowIdx += 1;
     }
 
@@ -282,8 +307,9 @@ export async function exportSunatInboxReportExcel(options: {
   sheet.getColumn(3).width = 13;
   sheet.getColumn(4).width = 32;
   sheet.getColumn(5).width = 18;
+  sheet.getColumn(6).width = 18;
   for (let c = fixedCols + 1; c <= totalCols; c++) {
-    sheet.getColumn(c).width = 11;
+    sheet.getColumn(c).width = 17;
   }
 
   const scopeSuffix = scope === 'week' && weeks.length === 1 ? `-semana${weeks[0].week_index}` : '-mes-completo';
