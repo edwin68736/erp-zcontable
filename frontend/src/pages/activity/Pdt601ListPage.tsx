@@ -7,6 +7,7 @@ import { RowActionLink } from '../../components/activity/RowActionLink';
 import ActivityOwnerFilters from '../../components/activity/ActivityOwnerFilters';
 import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction';
 import NotApplicableAction from '../../components/activity/NotApplicableAction';
+import LockedRowAction from '../../components/activity/LockedRowAction';
 import NotApplicableCarryOver from '../../components/activity/NotApplicableCarryOver';
 import {
   pdt601StatusLabel,
@@ -463,7 +464,9 @@ const Pdt601ListPage = ({ workspace }: Pdt601ListPageProps) => {
                           {/* El asistente ya no puede editar (ni entrar al detalle) una vez que el
                               supervisor aprobó — a diferencia del resto de las tablas, acá el check
                               verde NO es un link: es solo la señal de "ya no hay nada que hacer". */}
-                          {workspace === 'assistant' && PDT601_TERMINAL_STATUSES.has(row.status) ? (
+                          {row.suspendida || (pl?.sin_planilla && row.status !== 'entregado') ? (
+                            <LockedRowAction suspendida={row.suspendida} markLabel="Sin planilla" />
+                          ) : workspace === 'assistant' && PDT601_TERMINAL_STATUSES.has(row.status) ? (
                             <span
                               title={`${pdt601StatusLabel(row.status)} — ya no se puede editar`}
                               aria-label={`${pdt601StatusLabel(row.status)} — ya no se puede editar`}

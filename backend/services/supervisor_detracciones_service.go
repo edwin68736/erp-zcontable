@@ -453,6 +453,9 @@ func (s *SupervisorService) ValidateDetracciones(declarationID uint, approverID 
 	if d.DeclarationType == models.SupervisorDeclDistractionsLegacy {
 		d.DeclarationType = models.SupervisorDeclDetracciones
 	}
+	if err := activityLock(d.MonthlyControlID, models.SupervisorDeclDetracciones); err != nil {
+		return nil, err
+	}
 	if err := validateDetraccionesVerifyPreconditions(&d); err != nil {
 		return nil, err
 	}

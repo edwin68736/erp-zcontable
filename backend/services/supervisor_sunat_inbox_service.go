@@ -114,6 +114,7 @@ type SunatInboxDetail struct {
 	Slots             []SunatInboxCaptureSlot `json:"slots"`
 	SummaryStatus     string                  `json:"summary_status"`
 	NoCorresponde     bool                    `json:"no_corresponde"`
+	Suspendida        bool                    `json:"suspendida"`
 }
 
 type sunatInboxListResult struct {
@@ -626,6 +627,7 @@ func (s *SupervisorService) EnsureSunatInbox(companyID uint, periodYM, weekStart
 		Slots:             dtoSlots,
 		SummaryStatus:     summarizeCaptureSlots(dtoSlots),
 		NoCorresponde:     decl.Status == models.SupervisorDetraccionNoCorresponde,
+		Suspendida:        ctrl.Suspendida,
 	}, nil
 }
 
@@ -1151,8 +1153,8 @@ func (s *SupervisorService) UploadMailboxCapture(
 	if slotIndex > detail.CapturesPerWeek {
 		return nil, errors.New("slot_index fuera de rango configurado")
 	}
-	if detail.NoCorresponde {
-		return nil, errNotApplicableLocked
+	if err := activityLock(detail.ControlID, models.SupervisorDeclSunatInbox); err != nil {
+		return nil, err
 	}
 
 	weekStartParsed, err := parseWeekStart(detail.WeekStart)
@@ -1254,6 +1256,9 @@ func (s *SupervisorService) VerifyMailboxCapture(slotID uint, mailboxType string
 	if err != nil {
 		return nil, err
 	}
+	if err := activityLock(slot.MonthlyControlID, models.SupervisorDeclSunatInbox); err != nil {
+		return nil, err
+	}
 
 	currentStatus := slot.SunatStatus
 	if mailboxType == models.SupervisorMailboxTypeSunafil {
@@ -1314,6 +1319,9 @@ func (s *SupervisorService) ObserveMailboxCapture(slotID uint, mailboxType, obse
 	}
 	slot, err := s.getMailboxSlotForAccess(slotID, allowed)
 	if err != nil {
+		return nil, err
+	}
+	if err := activityLock(slot.MonthlyControlID, models.SupervisorDeclSunatInbox); err != nil {
 		return nil, err
 	}
 	currentStatus := slot.SunatStatus

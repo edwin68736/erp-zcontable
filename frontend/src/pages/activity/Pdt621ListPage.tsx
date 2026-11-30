@@ -7,6 +7,7 @@ import { RowActionLink } from '../../components/activity/RowActionLink';
 import ActivityOwnerFilters from '../../components/activity/ActivityOwnerFilters';
 import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction';
 import NotApplicableAction from '../../components/activity/NotApplicableAction';
+import LockedRowAction from '../../components/activity/LockedRowAction';
 import NotApplicableCarryOver from '../../components/activity/NotApplicableCarryOver';
 import Pdt621RecepcionarButton from '../../components/activity/Pdt621RecepcionarButton';
 import Pdt621ObservacionButton from '../../components/activity/Pdt621ObservacionButton';
@@ -454,7 +455,11 @@ const Pdt621ListPage = ({ workspace }: Pdt621ListPageProps) => {
                             {/* Botón de acción (registrar/ver) movido acá desde la última columna,
                                 junto al estado en vez de al fondo de la fila. El asistente no entra
                                 al detalle: solo ve estados y la recepción del supervisor. */}
-                            {workspace !== 'assistant' ? <RowActionLink to={detailLink(row.company_id)} icon="fa-pen" label="Editar registro" /> : null}
+                            {workspace === 'assistant' ? null : suspendida || row.status === 'no_corresponde' ? (
+                              <LockedRowAction suspendida={suspendida} />
+                            ) : (
+                              <RowActionLink to={detailLink(row.company_id)} icon="fa-pen" label="Editar registro" />
+                            )}
                             <SuspendCompanyAction
                               companyId={row.company_id}
                               companyName={row.business_name}

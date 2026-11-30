@@ -62,6 +62,7 @@ export interface SunatInboxListRow {
 }
 
 export interface SunatInboxDetail {
+  suspendida?: boolean;
   no_corresponde?: boolean;
   period_ym: string;
   week_start: string;

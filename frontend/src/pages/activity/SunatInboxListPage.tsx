@@ -10,6 +10,7 @@ import { RowActionLink } from '../../components/activity/RowActionLink';
 import ActivityOwnerFilters from '../../components/activity/ActivityOwnerFilters';
 import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction';
 import NotApplicableAction from '../../components/activity/NotApplicableAction';
+import LockedRowAction from '../../components/activity/LockedRowAction';
 import NotApplicableCarryOver from '../../components/activity/NotApplicableCarryOver';
 import {
   mailboxStatusBadgeClass,
@@ -65,6 +66,9 @@ const EMPTY_SLOT_FALLBACK = (slotIndex: number): SunatInboxCaptureSlot => ({
   sunat: { status: 'pendiente' },
   sunafil: { status: 'pendiente' },
 });
+
+/** Con la actividad bloqueada las casillas se muestran (solo para ver) si ya había archivos. */
+const hasCaptureFiles = (slots: SunatInboxCaptureSlot[]) => slots.some((s) => !!s.sunat.file_url || !!s.sunafil.file_url);
 
 const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
   const homePath = workspaceHomePath(workspace);
@@ -128,11 +132,11 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
     };
     if (scope === 'month') {
       for (const row of monthRows) {
-        if (row.no_corresponde) continue;
+        if (row.no_corresponde || row.suspendida) continue;
         for (const slots of Object.values(row.weeks)) addSlots(slots);
       }
     } else {
-      for (const row of rows) if (!row.no_corresponde) addSlots(row.slots);
+      for (const row of rows) if (!row.no_corresponde && !row.suspendida) addSlots(row.slots);
     }
     return acc;
   }, [rows, monthRows, scope]);
@@ -579,7 +583,11 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                         </td>
                         <td className={TD}>
                           <div className="flex items-center gap-1.5">
-                            <RowActionLink to={detailLink(row.company_id)} icon="fa-eye" label="Detalle" />
+                            {row.suspendida || row.no_corresponde ? (
+                              <LockedRowAction suspendida={row.suspendida} />
+                            ) : (
+                              <RowActionLink to={detailLink(row.company_id)} icon="fa-eye" label="Detalle" />
+                            )}
                             <SuspendCompanyAction
                               companyId={row.company_id}
                               companyName={row.business_name}
@@ -599,9 +607,9 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                             ) : null}
                           </div>
                         </td>
-                        {row.no_corresponde ? (
+                        {(row.suspendida || row.no_corresponde) && !hasCaptureFiles(row.slots) ? (
                           <td colSpan={capturesPerWeek} className="px-3 py-3 text-sm text-slate-400 border-t border-slate-100">
-                            No corresponde en este periodo
+                            {row.suspendida ? 'Suspendida' : 'No corresponde'} en este periodo
                           </td>
                         ) : slotIndices.map((idx) => {
                           const slot = row.slots.find((s) => s.slot_index === idx) ?? EMPTY_SLOT_FALLBACK(idx);
@@ -609,8 +617,8 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                             <td key={idx} className="px-2 py-2 text-sm text-slate-700 border-t border-slate-100 align-top min-w-[36.5rem] w-[36.5rem]">
                               <MailboxCaptureSlotCell
                                 slot={slot}
-                                canUpload={canUpload}
-                                canVerify={canVerify}
+                                canUpload={canUpload && !row.suspendida && !row.no_corresponde}
+                                canVerify={canVerify && !row.suspendida && !row.no_corresponde}
                                 uploadKey={`${row.company_id}-${weekStart}`}
                                 onUpload={(slotIndex, mailboxType, file) =>
                                   handleUpload(row.company_id, slotIndex, mailboxType, file)
@@ -716,7 +724,11 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                           </td>
                           <td className={TD}>
                             <div className="flex items-center gap-1.5">
-                              <RowActionLink to={detailLink(row.company_id)} icon="fa-eye" label="Detalle" />
+                              {row.suspendida || row.no_corresponde ? (
+                                <LockedRowAction suspendida={row.suspendida} />
+                              ) : (
+                                <RowActionLink to={detailLink(row.company_id)} icon="fa-eye" label="Detalle" />
+                              )}
                               <SuspendCompanyAction
                                 companyId={row.company_id}
                                 companyName={row.business_name}
@@ -736,9 +748,9 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                               ) : null}
                             </div>
                           </td>
-                          {row.no_corresponde ? (
+                          {(row.suspendida || row.no_corresponde) && !hasCaptureFiles(Object.values(row.weeks).flat()) ? (
                             <td colSpan={weekOptions.length * capturesPerWeek} className="px-3 py-3 text-sm text-slate-400 border-t border-slate-100">
-                              No corresponde en este periodo
+                              {row.suspendida ? 'Suspendida' : 'No corresponde'} en este periodo
                             </td>
                           ) : weekOptions.flatMap((w) => {
                             const weekSlots = row.weeks[w.week_start] ?? [];
@@ -751,8 +763,8 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                                 >
                                   <MailboxCaptureSlotCell
                                     slot={slot}
-                                    canUpload={canUpload}
-                                    canVerify={canVerify}
+                                    canUpload={canUpload && !row.suspendida && !row.no_corresponde}
+                                    canVerify={canVerify && !row.suspendida && !row.no_corresponde}
                                     uploadKey={`${row.company_id}-${w.week_start}`}
                                     onUpload={(slotIndex, mailboxType, file) =>
                                       handleMonthUpload(row.company_id, w.week_start, slotIndex, mailboxType, file)

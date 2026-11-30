@@ -316,7 +316,7 @@ func (s *SupervisorService) fillDashboardReview(p SupervisorDashboardParams, ids
 
 	var observed int64
 	_ = database.DB.Table("supervisor_declarations AS d").
-		Joins("JOIN supervisor_monthly_controls c ON c.id = d.monthly_control_id AND c.deleted_at IS NULL").
+		Joins("JOIN supervisor_monthly_controls c ON c.id = d.monthly_control_id AND c.deleted_at IS NULL AND c.suspendida = ?", false).
 		Where("c.period_ym = ? AND c.company_id IN ? AND d.declaration_type IN ? AND d.status = ? AND d.deleted_at IS NULL",
 			p.PeriodYM, ids, types, models.SupervisorDeclObservado).
 		Count(&observed).Error
@@ -338,7 +338,7 @@ func (s *SupervisorService) fillDashboardReview(p SupervisorDashboardParams, ids
 		Select(`d.id AS declaration_id, d.declaration_type AS decl_type, c.company_id AS company_id,
 			co.business_name AS business_name, co.assistant_user_id AS assistant_id, d.updated_at AS updated_at,
 			d.delivered_at AS delivered_at, pl.fecha_entrega AS fecha_entrega, r.primera_entrega_fecha AS primera_fecha`).
-		Joins("JOIN supervisor_monthly_controls c ON c.id = d.monthly_control_id AND c.deleted_at IS NULL").
+		Joins("JOIN supervisor_monthly_controls c ON c.id = d.monthly_control_id AND c.deleted_at IS NULL AND c.suspendida = ?", false).
 		Joins("JOIN companies co ON co.id = c.company_id").
 		Joins("LEFT JOIN supervisor_pdt601_planillas pl ON pl.monthly_control_id = c.id AND pl.deleted_at IS NULL AND d.declaration_type = ?", models.SupervisorDeclPDT601).
 		Joins("LEFT JOIN supervisor_pdt621_records r ON r.monthly_control_id = c.id AND r.deleted_at IS NULL AND d.declaration_type = ?", models.SupervisorDeclPDT621).

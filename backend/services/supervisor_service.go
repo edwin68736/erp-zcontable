@@ -1288,6 +1288,9 @@ func (s *SupervisorService) UpdateDeclaration(id uint, in SupervisorDeclarationI
 	if err := database.DB.First(&d, id).Error; err != nil {
 		return nil, err
 	}
+	if err := activityLock(d.MonthlyControlID, d.DeclarationType); err != nil {
+		return nil, err
+	}
 	oldStatus := d.Status
 	if in.Status != "" && in.Status != oldStatus {
 		if in.Status == models.SupervisorDetraccionNoCorresponde || oldStatus == models.SupervisorDetraccionNoCorresponde {
@@ -1364,6 +1367,9 @@ func (s *SupervisorService) UpdateDeclaration(id uint, in SupervisorDeclarationI
 }
 
 func (s *SupervisorService) ApproveDeclaration(id uint, approverID uint) (*models.SupervisorDeclaration, error) {
+	if err := s.EnsureDeclarationUnlocked(id); err != nil {
+		return nil, err
+	}
 	var d models.SupervisorDeclaration
 	if err := database.DB.Select("declaration_type").First(&d, id).Error; err != nil {
 		return nil, err
@@ -1378,6 +1384,9 @@ func (s *SupervisorService) ApproveDeclaration(id uint, approverID uint) (*model
 }
 
 func (s *SupervisorService) ObserveDeclaration(id uint, approverID uint, notes string) (*models.SupervisorDeclaration, error) {
+	if err := s.EnsureDeclarationUnlocked(id); err != nil {
+		return nil, err
+	}
 	var d models.SupervisorDeclaration
 	if err := database.DB.Select("declaration_type").First(&d, id).Error; err != nil {
 		return nil, err
@@ -1464,6 +1473,9 @@ func (s *SupervisorService) observePdt601Pdt621Declaration(id uint, approverID u
 // Document.WriteoffAt/WriteoffBy/WriteoffReason. El permiso dedicado (supervisors.declarations_reopen)
 // se valida en el controlador, no acá.
 func (s *SupervisorService) ReopenDeclaration(id uint, userID uint, reason string) (*models.SupervisorDeclaration, error) {
+	if err := ensureNotSuspended(id); err != nil {
+		return nil, err
+	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return nil, errors.New("el motivo de la reapertura es obligatorio")

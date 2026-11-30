@@ -954,8 +954,8 @@ func (ctrl *SupervisorController) UploadAttachmentAPI(c fiber.Ctx) error {
 	if did > 0 && !services.Authz().HasPermission(uid, rbac.SupervisorsDeclarationsApprove) && ctrl.svc.IsPdt621Declaration(uint(did)) {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "el archivo PDT 621 lo carga solo el supervisor"})
 	}
-	if did > 0 && ctrl.svc.DeclarationIsNotApplicable(uint(did)) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "esta empresa está marcada como «No corresponde» en este periodo; quite la marca para registrar"})
+	if err := ctrl.svc.EnsureAttachmentTargetUnlocked(uint(cid), uint(did)); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	if fh.Size > 10*1024*1024 {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "archivo máximo 10 MB"})
@@ -1003,6 +1003,9 @@ func (ctrl *SupervisorController) DeleteAttachmentAPI(c fiber.Ctx) error {
 		if e, ok := err.(*fiber.Error); ok {
 			return c.Status(e.Code).JSON(fiber.Map{"error": e.Message})
 		}
+	}
+	if err := ctrl.svc.EnsureAttachmentTargetUnlocked(cid, did); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	if err := ctrl.svc.DeleteAttachment(uint(id)); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})

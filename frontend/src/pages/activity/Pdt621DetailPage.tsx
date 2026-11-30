@@ -127,7 +127,7 @@ const Pdt621DetailPage = ({ workspace }: Pdt621DetailPageProps) => {
   // «No corresponde» (la empresa no hace PDT 621 este periodo) bloquea igual que la suspensión.
   const noCorresponde = declaration?.status === 'no_corresponde';
   const formLocked = declarationLocked || controlSuspendida || noCorresponde;
-  const canUpload = canUploadByRole && !noCorresponde;
+  const canUpload = canUploadByRole && !noCorresponde && !controlSuspendida;
   // El asistente carga el PDF — "Fecha de declaración e importes PDT 621" y la observación de
   // revisión las completa el supervisor después, mismo criterio que "Seguimiento" en
   // Pdt601DetailPage.tsx (seguimientoReadOnlyForAssistant). La 1ra/2da entrega ya no la marca el

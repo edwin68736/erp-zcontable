@@ -194,7 +194,9 @@ const SunatInboxDetailPage = ({ workspace }: SunatInboxDetailPageProps) => {
       </div>
 
 
-      {detail.no_corresponde ? (
+      {detail.suspendida ? (
+        <Alert variant="warning">Empresa suspendida en este periodo: no se pueden subir, verificar ni observar capturas.</Alert>
+      ) : detail.no_corresponde ? (
         <Alert variant="info">Marcada «No corresponde» en este periodo: no se evalúa ni se suben capturas. Quite la marca desde el listado si la empresa sí debe registrarlo.</Alert>
       ) : null}
 
@@ -233,8 +235,8 @@ const SunatInboxDetailPage = ({ workspace }: SunatInboxDetailPageProps) => {
               </h3>
               <MailboxCaptureSlotCell
                 slot={slot}
-                canUpload={canUpload && !detail.no_corresponde}
-                canVerify={canVerify}
+                canUpload={canUpload && !detail.no_corresponde && !detail.suspendida}
+                canVerify={canVerify && !detail.no_corresponde && !detail.suspendida}
                 layout="detail"
                 uploadKey={`detail-${companyId}-${weekStart}`}
                 onUpload={handleUpload}

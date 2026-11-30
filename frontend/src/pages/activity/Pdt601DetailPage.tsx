@@ -155,7 +155,7 @@ const Pdt601DetailPage = ({ workspace }: Pdt601DetailPageProps) => {
   const canApprove = useMemo(() => auth.hasPermission(P.supervisorsDeclarationsApprove), []);
   const canReopen = useMemo(() => auth.hasPermission(P.supervisorsDeclarationsReopen), []);
   // El archivo PDT 601 lo carga el supervisor: el asistente solo lo ve/descarga.
-  const canUpload = useMemo(
+  const canUploadByRole = useMemo(
     () => workspace !== 'assistant' && auth.hasPermission(P.supervisorsAttachmentsUpload),
     [workspace],
   );
@@ -193,7 +193,10 @@ const Pdt601DetailPage = ({ workspace }: Pdt601DetailPageProps) => {
   // módulo — se lee de solo lectura desde el control (Estado cta. detracciones es el único que la
   // escribe). formLocked bloquea el formulario igual que declarationLocked.
   const controlSuspendida = !!detail?.control_suspendida;
-  const formLocked = declarationLocked || controlSuspendida;
+  // «Sin planilla» ya GUARDADA: la actividad queda bloqueada (la marca se quita desde el listado).
+  const sinPlanillaGuardada = !!detail?.planilla?.sin_planilla;
+  const formLocked = declarationLocked || controlSuspendida || sinPlanillaGuardada;
+  const canUpload = canUploadByRole && !controlSuspendida && !sinPlanillaGuardada;
   const displayStatus = useMemo(
     () =>
       pdt601DisplayStatus({
@@ -685,6 +688,10 @@ const Pdt601DetailPage = ({ workspace }: Pdt601DetailPageProps) => {
               </span>
             </span>
           </div>
+        ) : sinPlanillaGuardada ? (
+          <Alert variant="info">
+            Marcada «Sin planilla» en este periodo: no se registra ni se carga nada. Quite la marca desde el listado si la empresa sí tiene planilla.
+          </Alert>
         ) : (
           <label
             className={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm ${

@@ -84,15 +84,6 @@ func declarationNotApplicable(controlID uint, activity string) bool {
 	return n > 0
 }
 
-// DeclarationIsNotApplicable la declaración está marcada «No corresponde» (para bloquear cargas de archivos).
-func (s *SupervisorService) DeclarationIsNotApplicable(declarationID uint) bool {
-	var d models.SupervisorDeclaration
-	if err := database.DB.Select("status").First(&d, declarationID).Error; err != nil {
-		return false
-	}
-	return d.Status == models.SupervisorDetraccionNoCorresponde
-}
-
 func (s *SupervisorService) notApplicableTarget(activity string, companyID uint, periodYM string) (*models.SupervisorMonthlyControl, *models.SupervisorDeclaration, error) {
 	var company models.Company
 	if err := database.DB.First(&company, companyID).Error; err != nil {

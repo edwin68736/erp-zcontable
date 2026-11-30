@@ -7,6 +7,7 @@ import { RowActionLink } from '../../components/activity/RowActionLink';
 import ActivityOwnerFilters from '../../components/activity/ActivityOwnerFilters';
 import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction';
 import NotApplicableAction from '../../components/activity/NotApplicableAction';
+import LockedRowAction from '../../components/activity/LockedRowAction';
 import NotApplicableCarryOver from '../../components/activity/NotApplicableCarryOver';
 import SuspensionCarryOverModal from '../../components/activity/SuspensionCarryOverModal';
 import {
@@ -416,7 +417,11 @@ const DetraccionesListPage = ({ workspace }: DetraccionesListPageProps) => {
                     <td className={`${TD} whitespace-nowrap text-slate-600`}>{formatStoredAt(row.last_stored_at)}</td>
                     <td className={TD}>
                       <div className="flex items-center gap-1.5">
-                        <RowActionLink to={detailLink(row.company_id)} icon="fa-eye" label="Ver" />
+                        {row.suspendida || row.status === 'no_corresponde' ? (
+                          <LockedRowAction suspendida={row.suspendida} />
+                        ) : (
+                          <RowActionLink to={detailLink(row.company_id)} icon="fa-eye" label="Ver" />
+                        )}
                         {periodEnabled ? (
                           <SuspendCompanyAction
                             companyId={row.company_id}

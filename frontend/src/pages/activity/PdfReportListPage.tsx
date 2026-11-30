@@ -7,6 +7,7 @@ import { RowActionLink } from '../../components/activity/RowActionLink';
 import ActivityOwnerFilters from '../../components/activity/ActivityOwnerFilters';
 import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction';
 import NotApplicableAction from '../../components/activity/NotApplicableAction';
+import LockedRowAction from '../../components/activity/LockedRowAction';
 import NotApplicableCarryOver from '../../components/activity/NotApplicableCarryOver';
 import {
   PDF_REPORT_MODULES,
@@ -303,7 +304,9 @@ const PdfReportListPage = ({ workspace, slug }: PdfReportListPageProps) => {
                         <div className="flex items-center gap-1.5">
                           {/* Igual que PDT 601: el asistente ya no edita una entrega aprobada — el check
                               verde NO es un link, solo la señal de "nada más que hacer". */}
-                          {workspace === 'assistant' && terminal ? (
+                          {row.suspendida || row.status === 'no_corresponde' ? (
+                          <LockedRowAction suspendida={row.suspendida} />
+                        ) : workspace === 'assistant' && terminal ? (
                             <span
                               title="Entregado — ya no se puede editar"
                               aria-label="Entregado — ya no se puede editar"

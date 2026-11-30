@@ -6,6 +6,7 @@ import { RowActionLink } from '../../components/activity/RowActionLink';
 import ActivityOwnerFilters from '../../components/activity/ActivityOwnerFilters';
 import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction';
 import NotApplicableAction from '../../components/activity/NotApplicableAction';
+import LockedRowAction from '../../components/activity/LockedRowAction';
 import NotApplicableCarryOver from '../../components/activity/NotApplicableCarryOver';
 import SuspensionCarryOverModal from '../../components/activity/SuspensionCarryOverModal';
 import {
@@ -426,7 +427,9 @@ function SlotBadge({ to, slot, suspendida, noCorresponde }: { to: string; slot: 
       <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${badgeClass}`}>{label}</span>
       {/* El lápiz aparece recién desde la fecha de la entrega en el calendario (fecha del servidor).
           Solo es la pantalla: el backend no bloquea entregas anticipadas. */}
-      {noCorresponde ? null : slot.disponible !== false ? (
+      {suspendida || noCorresponde ? (
+        <LockedRowAction suspendida={suspendida} />
+      ) : slot.disponible !== false ? (
         <RowActionLink to={to} icon="fa-pen" label="Editar registro" />
       ) : (
         <span
