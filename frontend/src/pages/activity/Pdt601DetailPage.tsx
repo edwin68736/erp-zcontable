@@ -32,6 +32,7 @@ import { downloadRemoteFile } from '../../utils/downloadFile';
 import Button from '../../components/ui/Button';
 import { confirmDialog } from '../../utils/confirmDialog';
 import Alert from '../../components/ui/Alert';
+import SunatQuickAccess from '../../components/finance/SunatQuickAccess';
 import { notify } from '../../utils/notify';
 
 const EMPTY_PLANILLA: Pdt601PlanillaInput = {
@@ -472,6 +473,7 @@ const Pdt601DetailPage = ({ workspace }: Pdt601DetailPageProps) => {
           Periodo {periodYm} · RUC {detail.ruc} · Código {detail.code}
           {detail.dig ? ` · Dígito ${detail.dig}` : ''}
         </p>
+        <SunatQuickAccess companyId={companyId} />
       </div>
 
       <div className={`grid gap-4 ${showRevisionSupervisor ? 'lg:grid-cols-2' : ''}`}>
