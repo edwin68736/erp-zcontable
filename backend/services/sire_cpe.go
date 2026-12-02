@@ -51,6 +51,9 @@ const (
 	cpeBreakerTrips = 3 // pausas largas en una tanda antes de dejar el resto como «error temporal»
 	cpeIssuerAfter  = 3 // comprobantes seguidos de un mismo emisor que fallan sin entregar nada tras los que se deja de insistir con él en la tanda
 	cpeResumeWithin = 3 * time.Hour
+	// cpeRequestTimeout lo que se espera la respuesta de un archivo: SUNAT lo entrega en un par de segundos. Si no responde, es un
+	// error temporal que se reintenta (antes se esperaba hasta 60 s por intento, y una caída del servicio frenaba la cola horas).
+	cpeRequestTimeout = 25 * time.Second
 
 	cpeFileCodePDF = "01"
 	cpeFileCodeXML = "02"
@@ -202,7 +205,7 @@ type solCpeSession struct {
 }
 
 func (c *solCpeSession) get(u string) (int, []byte, error) {
-	resp, body, err := c.sess.do(http.MethodGet, u, nil, "", map[string]string{"Authorization": "Bearer " + c.token, "Accept": "application/json"})
+	resp, body, err := c.sess.doTimeout(cpeRequestTimeout, http.MethodGet, u, nil, "", map[string]string{"Authorization": "Bearer " + c.token, "Accept": "application/json"})
 	if err != nil {
 		return 0, nil, err
 	}

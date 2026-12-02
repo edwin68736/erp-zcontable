@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,13 +42,24 @@ func openSolMenu(link string, timeout time.Duration) (*solMenuSession, error) {
 }
 
 func (m *solMenuSession) do(method, u string, form url.Values, referer string, headers ...map[string]string) (*http.Response, []byte, error) {
+	return m.doCtx(context.Background(), method, u, form, referer, headers...)
+}
+
+// doTimeout como do, pero con un tope propio para esa petición (más corto que el de la sesión).
+func (m *solMenuSession) doTimeout(d time.Duration, method, u string, form url.Values, referer string, headers ...map[string]string) (*http.Response, []byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	return m.doCtx(ctx, method, u, form, referer, headers...)
+}
+
+func (m *solMenuSession) doCtx(ctx context.Context, method, u string, form url.Values, referer string, headers ...map[string]string) (*http.Response, []byte, error) {
 	var rd io.Reader
 	if form != nil {
 		rd = strings.NewReader(form.Encode())
 	} else if method == http.MethodPost {
 		rd = strings.NewReader("")
 	}
-	req, _ := http.NewRequest(method, u, rd)
+	req, _ := http.NewRequestWithContext(ctx, method, u, rd)
 	req.Header.Set("User-Agent", sunatSolUserAgent)
 	req.Header.Set("Accept-Language", "es-PE,es;q=0.9")
 	if form != nil {
