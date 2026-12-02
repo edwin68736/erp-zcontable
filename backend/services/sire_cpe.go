@@ -49,6 +49,7 @@ const (
 	cpeMaxAttempts  = 3 // veces seguidas sin entregar nada (con error temporal) tras las que se da por «SUNAT no lo entrega»
 	cpeBreakerAfter = 6 // fallos temporales seguidos (ya reintentados) tras los que se hace una pausa larga con sesión nueva
 	cpeBreakerTrips = 3 // pausas largas en una tanda antes de dejar el resto como «error temporal»
+	cpeIssuerAfter  = 3 // comprobantes seguidos de un mismo emisor que fallan sin entregar nada tras los que se deja de insistir con él en la tanda
 	cpeResumeWithin = 3 * time.Hour
 
 	cpeFileCodePDF = "01"
@@ -546,6 +547,10 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 	again := map[uint]bool{} // los que tuvieron un error temporal en esta vuelta
 	// absent los archivos que SUNAT ya dijo no tener (por comprobante): no se vuelven a pedir en las otras vueltas.
 	absent := map[uint]map[string]string{}
+	// Emisores que fallan siempre (p. ej. un banco cuyos comprobantes SUNAT no entrega): después de cpeIssuerAfter comprobantes
+	// seguidos sin ningún archivo se pide una sola vez cada archivo, sin esperas, y no se confunde con una caída de SUNAT.
+	issuerFails := map[string]int{}
+	issuerOK := map[string]bool{}
 	pass, streak, trips := 1, 0, 0
 	for {
 		var row models.SireCpeFile
@@ -594,6 +599,7 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 		}
 
 		aborted := false
+		lowEffort := !issuerOK[row.Ruc] && issuerFails[row.Ruc] >= cpeIssuerAfter
 		// fetch pide un archivo con hasta 1+len(cpeRetryWaits) intentos; si la sesión venció abre otra.
 		fetch := func(kind string) cpeFileResult {
 			code := cpeKindCode[kind]
@@ -609,7 +615,7 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 						res = cpeFileResult{outcome: cpeTransient, msg: "SUNAT rechazó la sesión de consulta (no autorizado)."}
 					}
 				}
-				if res.outcome != cpeTransient || attempt >= len(cpeRetryWaits) {
+				if res.outcome != cpeTransient || lowEffort || attempt >= len(cpeRetryWaits) {
 					return res
 				}
 				time.Sleep(cpeRetryWaits[attempt])
@@ -643,11 +649,17 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 			default:
 				transient = true
 				transMsg = res.msg
-				streak++
 			}
 			time.Sleep(cpePauseBetween)
 		}
 		served++
+		switch {
+		case len(files) > 0:
+			issuerOK[row.Ruc], issuerFails[row.Ruc] = true, 0
+		case transient && !row.HasPDF && !row.HasXML && !row.HasCDR && !lowEffort:
+			issuerFails[row.Ruc]++
+			streak++ // un comprobante más seguido sin entregar nada por error temporal
+		}
 
 		upd := map[string]any{}
 		for kind, data := range files {

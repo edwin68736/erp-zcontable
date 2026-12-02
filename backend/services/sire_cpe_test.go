@@ -581,3 +581,66 @@ func TestCpe_ZipTraeResumen(t *testing.T) {
 		}
 	}
 }
+
+// Un emisor que siempre falla (un banco) no se confunde con una caída de SUNAT: se deja de insistir con él, no se corta la tanda y
+// los comprobantes de otros emisores se bajan.
+func TestCpe_EmisorQueSiempreFallaNoCortaLaTanda(t *testing.T) {
+	sess := &fakeCpeConsulta{respond: func(p string) (int, []byte) {
+		if strings.HasPrefix(p, "20100047218-") { // el banco
+			return 500, []byte(cpeGenericError)
+		}
+		return 200, cpeZipJSON(t, "a.bin", "contenido")
+	}}
+	svc, cid := cpeSetup(t, sess)
+	var refs []CpeRef
+	for i := 1; i <= 20; i++ {
+		refs = append(refs, CpeRef{Ruc: "20100047218", Tipo: "01", Serie: "FN01", Numero: strconv.Itoa(i)})
+		if i%5 == 0 { // entre los del banco, comprobantes de otro emisor
+			refs = append(refs, CpeRef{Ruc: "20604778191", Tipo: "01", Serie: "E001", Numero: strconv.Itoa(i)})
+		}
+	}
+	if _, err := svc.Start(cid, nil, 1, refs, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows := cpeWait(t, cid)
+	banco, otros := 0, 0
+	for _, r := range rows {
+		if r.Ruc == "20100047218" {
+			if r.Status != models.SireCpeFailed || strings.Contains(r.ErrorMessage, "no está respondiendo") {
+				t.Fatalf("el banco debía quedar como error temporal, no como caída de SUNAT: %+v", r)
+			}
+			banco++
+			continue
+		}
+		if r.Status != models.SireCpeReady || !r.HasPDF || !r.HasXML || !r.HasCDR {
+			t.Fatalf("los de otro emisor debían bajarse completos: %+v", r)
+		}
+		otros++
+	}
+	if banco != 20 || otros != 4 {
+		t.Fatalf("banco %d, otros %d", banco, otros)
+	}
+	// Con los primeros 3 del banco se insiste (3 intentos × 3 archivos × 3 vueltas); con el resto, una vez por archivo y vuelta.
+	// Insistir con los 20 costaría 20×3×3×3 = 540 consultas.
+	if n := len(sess.calls); n > 300 {
+		t.Errorf("se siguió insistiendo con el emisor que siempre falla: %d consultas", n)
+	}
+}
+
+// Con SUNAT caído para todos los emisores, la tanda hace sus pausas y termina dejando todo como error temporal.
+func TestCpe_SunatCaidoParaTodosTerminaComoErrorTemporal(t *testing.T) {
+	sess := &fakeCpeConsulta{respond: func(p string) (int, []byte) { return 503, nil }}
+	svc, cid := cpeSetup(t, sess)
+	var refs []CpeRef
+	for i := 1; i <= 14; i++ {
+		refs = append(refs, CpeRef{Ruc: "2060477" + strconv.Itoa(1000+i), Tipo: "01", Serie: "E001", Numero: "1"})
+	}
+	if _, err := svc.Start(cid, nil, 1, refs, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range cpeWait(t, cid) {
+		if r.Status != models.SireCpeFailed {
+			t.Fatalf("con SUNAT caído debía quedar como error temporal: %+v", r)
+		}
+	}
+}
