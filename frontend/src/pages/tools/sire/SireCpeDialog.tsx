@@ -19,7 +19,7 @@ import {
 import { notify } from '../../../utils/notify';
 import { SireErrorBox } from './SireShared';
 
-import { CPE_BATCH, CPE_ZIP_PART, batchOf, chunk, countPending, fmtCpeTotal, isPending, nextPending, progressLabel } from './sireCpeSelect';
+import { CPE_BATCH, CPE_ZIP_PART, batchOf, chunk, countPending, failedLines, fmtCpeTotal, isPending, nextPending, progressLabel } from './sireCpeSelect';
 
 const POLL_MS = 3000;
 
@@ -40,12 +40,13 @@ export function CpeKindPicker({ value, onChange, disabled }: { value: SireCpeKin
 
 const HAS: Record<SireCpeKind, (l: SireCpeLine) => boolean> = { pdf: (l) => l.has_pdf, xml: (l) => l.has_xml, cdr: (l) => l.has_cdr };
 
-/** Estado de un archivo de un comprobante: bajado, descargando, sin archivo o aún no pedido. */
-function fileState(l: SireCpeLine, k: SireCpeKind): 'ok' | 'running' | 'fail' | 'idle' {
+/** Estado de un archivo de un comprobante: bajado, descargando, sin archivo (SUNAT no lo entrega), con error temporal o aún no pedido. */
+function fileState(l: SireCpeLine, k: SireCpeKind): 'ok' | 'running' | 'fail' | 'temp' | 'idle' {
   if (HAS[k](l)) return 'ok';
   const wanted = (l.want ?? '').split(',').includes(k);
   if (l.status === 'en_proceso' && wanted) return 'running';
-  if ((l.status === 'sin_cpe' || l.status === 'error') && wanted) return 'fail';
+  if (l.status === 'sin_cpe' && wanted) return 'fail';
+  if (l.status === 'error' && wanted) return 'temp';
   return 'idle';
 }
 
@@ -121,6 +122,7 @@ export default function SireCpeDialog({
   }, [loading, running, lines, kinds]);
 
   const pending = useMemo(() => countPending(lines, kinds), [lines, kinds]);
+  const failed = useMemo(() => failedLines(lines), [lines]);
   const isPicked = (l: SireCpeLine) => picked.has(cpeLineKey(l));
   const pickedCount = useMemo(() => lines.reduce((n, l) => n + (picked.has(cpeLineKey(l)) ? 1 : 0), 0), [lines, picked]);
   const choose = (keys: string[]) => {
@@ -172,8 +174,11 @@ export default function SireCpeDialog({
   const saveZip = async () => {
     setFileBusy('zip');
     try {
-      // Con muchos comprobantes se baja por partes: un ZIP cada CPE_ZIP_PART.
+      // Con muchos comprobantes se baja por partes: un ZIP cada CPE_ZIP_PART. Los que no se pudieron bajar van en el resumen.csv
+      // de la última parte, para ver qué falta y por qué.
       const parts = chunk(doneIds, CPE_ZIP_PART);
+      const notDone = lines.filter((l) => l.id && !doneIds.includes(l.id)).map((l) => l.id as number);
+      if (parts.length > 0) parts[parts.length - 1] = [...parts[parts.length - 1], ...notDone];
       for (let i = 0; i < parts.length; i++) {
         const suffix = parts.length > 1 ? `-parte${i + 1}de${parts.length}` : '';
         saveBlobAs(await sireCpeService.zipBlob(companyId, parts[i], kinds), `${ruc}-${download.period}-comprobantes${suffix}.zip`);
@@ -234,12 +239,31 @@ export default function SireCpeDialog({
                 {pickedCount} marcado{pickedCount === 1 ? '' : 's'} de {lines.length} · {pending} pendiente{pending === 1 ? '' : 's'}
               </span>
               <span className="text-slate-400">· cada tanda baja hasta {CPE_BATCH}</span>
+              {failed.temporary.length > 0 ? (
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700" title="SUNAT falló de forma temporal con estos comprobantes: se vuelven a pedir en «Siguientes pendientes»">
+                  {failed.temporary.length} con error temporal
+                </span>
+              ) : null}
+              {failed.absent.length > 0 ? (
+                <span className="rounded-full bg-red-50 px-2 py-0.5 font-medium text-red-700" title="SUNAT respondió que no los tiene o falló varias veces: no se piden solos">
+                  {failed.absent.length} que SUNAT no entrega
+                </span>
+              ) : null}
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
                 <button type="button" disabled={running || pending === 0} onClick={() => choose(nextPending(lines, kinds))} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50" title={`Marca los siguientes ${CPE_BATCH} comprobantes que aún no se han descargado`}>
                   Siguientes {CPE_BATCH} pendientes
                 </button>
                 <button type="button" disabled={running || pending === 0} onClick={() => choose(lines.filter((l) => isPending(l, kinds)).map(cpeLineKey))} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50" title="Marca todos los que aún no se han descargado (se bajan por tandas)">
                   Todos los pendientes
+                </button>
+                <button
+                  type="button"
+                  disabled={running || failed.temporary.length + failed.absent.length === 0}
+                  onClick={() => choose([...failed.temporary, ...failed.absent].map(cpeLineKey))}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  title="Marca los que no se pudieron bajar para volver a intentarlo (también los que SUNAT dijo no entregar)"
+                >
+                  Reintentar fallidos ({failed.temporary.length + failed.absent.length})
                 </button>
                 <button type="button" disabled={running || pickedCount === 0} onClick={() => choose([])} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
                   Limpiar
@@ -287,7 +311,18 @@ export default function SireCpeDialog({
                         {(() => {
                           const pr = progressLabel(l, kinds);
                           const tone = { ok: 'bg-green-50 text-green-700', warn: 'bg-amber-50 text-amber-700', muted: 'bg-slate-100 text-slate-500', busy: 'bg-blue-50 text-blue-700', bad: 'bg-red-50 text-red-700' }[pr.tone];
-                          return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${tone}`}>{pr.text}</span>;
+                          return (
+                            <>
+                              <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${tone}`} title={l.error_message || undefined}>
+                                {pr.text}
+                              </span>
+                              {l.error_message && l.status !== 'en_proceso' ? (
+                                <div className="mt-0.5 max-w-[15rem] truncate text-2xs text-slate-400" title={l.error_message}>
+                                  {l.error_message}
+                                </div>
+                              ) : null}
+                            </>
+                          );
                         })()}
                       </td>
                       {CPE_KINDS.map((k) => {
@@ -308,7 +343,9 @@ export default function SireCpeDialog({
                             ) : st === 'running' ? (
                               <i className="fas fa-spinner fa-spin text-amber-500" title="Descargando…" aria-label="Descargando" />
                             ) : st === 'fail' ? (
-                              <i className="fas fa-circle-xmark text-red-500" title={l.error_message || 'SUNAT no entregó este archivo'} aria-label="Sin archivo" />
+                              <i className="fas fa-circle-xmark text-red-500" title={l.error_message || 'SUNAT no entregó este archivo'} aria-label="SUNAT no lo entrega" />
+                            ) : st === 'temp' ? (
+                              <i className="fas fa-triangle-exclamation text-amber-500" title={l.error_message || 'Error temporal de SUNAT: se puede reintentar'} aria-label="Error temporal" />
                             ) : (
                               <i className="fas fa-clock text-slate-400" title="Pendiente" aria-label="Pendiente" />
                             )}

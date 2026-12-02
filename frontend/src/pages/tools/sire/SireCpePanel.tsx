@@ -43,9 +43,13 @@ export default function SireCpePanel({
         async () => {
           const rows = (await sireCpeService.list(companyId)).filter((i) => ids.has(i.id));
           if (rows.some((i) => i.status === 'en_proceso')) return { status: 'running' };
-          const failed = rows.filter((i) => i.status === 'error');
-          if (failed.length > 0) return { status: 'error', message: `${failed.length} de ${rows.length} no se pudieron consultar. ${failed[0].error_message ?? ''}`.trim() };
-          return { status: 'done', summary: `${rows.filter((i) => i.status === 'listo').length} de ${rows.length} descargados` };
+          const ok = rows.filter((i) => i.status === 'listo').length;
+          const temp = rows.filter((i) => i.status === 'error');
+          const absent = rows.filter((i) => i.status === 'sin_cpe').length;
+          // Nada bajó y SUNAT falló: es un error de la consulta. Si bajó algo, se avisa cuántos faltan y por qué.
+          if (ok === 0 && temp.length > 0) return { status: 'error', message: `${temp.length} de ${rows.length} no se pudieron consultar. ${temp[0].error_message ?? ''}`.trim() };
+          const notes = [temp.length > 0 ? `${temp.length} con error temporal (vuelva a pedirlos)` : '', absent > 0 ? `${absent} que SUNAT no entrega` : ''].filter(Boolean);
+          return { status: 'done', summary: `${ok} de ${rows.length} descargados${notes.length > 0 ? `; ${notes.join(', ')}` : ''}` };
         },
         3000,
       );

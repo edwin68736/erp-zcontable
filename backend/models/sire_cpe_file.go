@@ -6,8 +6,8 @@ import "time"
 const (
 	SireCpeProcessing = "en_proceso"
 	SireCpeReady      = "listo"   // se bajó al menos uno de los tres archivos
-	SireCpeMissing    = "sin_cpe" // SUNAT no entregó ningún archivo (no es electrónico, no existe o no es de esta empresa)
-	SireCpeFailed     = "error"   // no se pudo consultar (SOL, red…); se puede reintentar
+	SireCpeMissing    = "sin_cpe" // SUNAT no entregó ningún archivo (no existe, no es de esta empresa o falló varias veces); no se pide solo
+	SireCpeFailed     = "error"   // error temporal de SUNAT o de la conexión: sigue pendiente y se vuelve a pedir
 )
 
 // SireCpeFile los archivos que SUNAT entrega de un comprobante electrónico (PDF, XML y CDR) consultando como emisor o
@@ -29,6 +29,9 @@ type SireCpeFile struct {
 	HasCDR       bool   `gorm:"not null;default:false" json:"has_cdr"`
 	ErrorMessage string `gorm:"size:600" json:"error_message,omitempty"`
 	Want         string `gorm:"size:20" json:"want,omitempty"` // archivos pedidos en esta tanda: pdf,xml,cdr
+	// Attempts veces seguidas que SUNAT respondió con un error temporal sin entregar nada de este comprobante (vuelve a 0 al
+	// bajar un archivo). Al llegar al tope se da por «SUNAT no lo entrega»; hasta entonces sigue siendo un pendiente a reintentar.
+	Attempts int `gorm:"not null;default:0" json:"attempts"`
 
 	RequestedBy uint       `gorm:"not null;default:0" json:"requested_by"`
 	CreatedAt   time.Time  `json:"created_at"`

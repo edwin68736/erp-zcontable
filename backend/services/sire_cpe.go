@@ -4,13 +4,16 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/base64"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +23,7 @@ import (
 	"miappfiber/models"
 
 	"github.com/xuri/excelize/v2"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -39,13 +43,29 @@ const (
 	cpeReopenEvery = 60 // se abre otra sesión SOL cada tantos comprobantes (el token no dura para siempre)
 	cpeStaleAfter  = 45 * time.Minute
 
+	// Los errores del servicio de SUNAT son intermitentes (el «There was an error processing your request» sale a veces con
+	// comprobantes que otro día se bajan bien): se reintentan solos y nunca se dan por «SUNAT no lo tiene» a la primera.
+	cpeMaxPasses    = 3 // vueltas por tanda: lo que falló por error temporal se vuelve a intentar al final, con una pausa
+	cpeMaxAttempts  = 3 // veces seguidas sin entregar nada (con error temporal) tras las que se da por «SUNAT no lo entrega»
+	cpeBreakerAfter = 6 // fallos temporales seguidos (ya reintentados) tras los que se hace una pausa larga con sesión nueva
+	cpeBreakerTrips = 3 // pausas largas en una tanda antes de dejar el resto como «error temporal»
+	cpeResumeWithin = 3 * time.Hour
+
 	cpeFileCodePDF = "01"
 	cpeFileCodeXML = "02"
 	cpeFileCodeCDR = "03"
 )
 
-// cpePauseBetween se puede reemplazar en pruebas.
-var cpePauseBetween = cpePause
+// Tiempos de espera: se pueden reemplazar en pruebas.
+var (
+	cpePauseBetween = cpePause
+	cpeRetryWaits   = []time.Duration{2 * time.Second, 6 * time.Second} // esperas entre los 3 intentos de un mismo archivo
+	cpeBreakerPause = 90 * time.Second
+	cpePassPause    = 45 * time.Second
+)
+
+// cpeActive empresas con una tanda corriendo ahora (para no dar por interrumpida una cola que sigue avanzando).
+var cpeActive sync.Map
 
 // CpeRef identifica un comprobante.
 type CpeRef struct {
@@ -292,67 +312,163 @@ func (s *SireCpeService) Start(companyID uint, allowed []uint, userID uint, refs
 }
 
 func (s *SireCpeService) expireStale(companyID uint) {
+	if _, busy := cpeActive.Load(companyID); busy {
+		return // la cola de esta empresa sigue avanzando: una tanda larga puede pasar de los 45 minutos
+	}
 	database.DB.Model(&models.SireCpeFile{}).
 		Where("company_id = ? AND status = ? AND created_at < ?", companyID, models.SireCpeProcessing, time.Now().Add(-cpeStaleAfter)).
 		Updates(map[string]any{"status": models.SireCpeFailed, "error_message": "La descarga se interrumpió antes de terminar. Vuelva a pedirla.", "finished_at": time.Now()})
 }
 
-// cpeFile pide un archivo (01 PDF, 02 XML, 03 CDR) y lo devuelve ya sin el ZIP.
-// ok=false y msg vacío: SUNAT no lo tiene; err: no se pudo preguntar.
-func (s *SireCpeService) cpeFile(sess cpeSession, id string, code string) (data []byte, msg string, err error) {
+// ResumePending retoma al arrancar el servidor las descargas que quedaron a medias (un reinicio o un despliegue cortaba la cola).
+// Las que llevan demasiado tiempo se dan por interrumpidas.
+func (s *SireCpeService) ResumePending() {
+	database.DB.Model(&models.SireCpeFile{}).
+		Where("status = ? AND created_at < ?", models.SireCpeProcessing, time.Now().Add(-cpeResumeWithin)).
+		Updates(map[string]any{"status": models.SireCpeFailed, "error_message": "La descarga se interrumpió antes de terminar. Vuelva a pedirla.", "finished_at": time.Now()})
+	var pend []models.SireCpeFile
+	database.DB.Omit("pdf", "xml", "cdr").Where("status = ?", models.SireCpeProcessing).Order("id").Find(&pend)
+	seen := map[uint]bool{}
+	for _, r := range pend {
+		if seen[r.CompanyID] {
+			continue
+		}
+		seen[r.CompanyID] = true
+		log.Printf("sire-cpe: se retoma la descarga pendiente de la empresa %d", r.CompanyID)
+		go s.run(r.CompanyID, nil, r.RequestedBy)
+	}
+}
+
+type cpeOutcome int
+
+const (
+	cpeGot       cpeOutcome = iota // llegó el archivo
+	cpeAbsent                      // SUNAT dice que no lo tiene: no vale la pena insistir
+	cpeTransient                   // error del servicio de SUNAT o de la conexión: se reintenta
+)
+
+// cpeFileResult lo que dejó pedir un archivo a SUNAT.
+type cpeFileResult struct {
+	data    []byte
+	cdr     []byte // el CDR que SUNAT puso dentro del ZIP del XML, si vino
+	outcome cpeOutcome
+	msg     string
+}
+
+var errCpeToken = errors.New("sesión SOL vencida")
+
+// cpeFile pide un archivo (01 PDF, 02 XML, 03 CDR) y lo devuelve ya sin el ZIP. El único error que devuelve es errCpeToken
+// (la sesión venció: hay que abrir otra); lo demás se clasifica en el resultado.
+func (s *SireCpeService) cpeFile(sess cpeSession, id string, code string) (cpeFileResult, error) {
 	status, body, gerr := sess.get(s.apiURL + id + "/" + code)
 	if gerr != nil {
-		return nil, "", gerr
+		msg := "No se pudo conectar con SUNAT."
+		var ae *SunatSolAccessError
+		if errors.As(gerr, &ae) && ae.Message != "" {
+			msg = ae.Message
+		}
+		return cpeFileResult{outcome: cpeTransient, msg: msg}, nil
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return nil, "", errCpeToken
+		return cpeFileResult{}, errCpeToken
 	}
 	if status != http.StatusOK {
-		return nil, cpeErrorMessage(body, status), nil
+		o, msg := classifyCpeFailure(status, body)
+		return cpeFileResult{outcome: o, msg: msg}, nil
 	}
 	var d struct {
 		NomArchivo string `json:"nomArchivo"`
 		ValArchivo string `json:"valArchivo"`
 	}
 	if json.Unmarshal(body, &d) != nil || d.ValArchivo == "" {
-		return nil, "SUNAT no entregó el archivo.", nil
+		return cpeFileResult{outcome: cpeTransient, msg: "SUNAT no entregó el archivo."}, nil
 	}
 	raw, derr := base64.StdEncoding.DecodeString(d.ValArchivo)
 	if derr != nil {
 		if raw, derr = base64.RawStdEncoding.DecodeString(d.ValArchivo); derr != nil {
-			return nil, "", fmt.Errorf("el archivo de SUNAT no se pudo decodificar")
+			return cpeFileResult{outcome: cpeTransient, msg: "El archivo de SUNAT no se pudo decodificar."}, nil
 		}
 	}
-	return unzipFirst(raw), "", nil
+	main, cdr := splitCpeZip(raw)
+	if code == cpeFileCodeCDR && cdr != nil {
+		main = cdr
+	}
+	if code != cpeFileCodeXML {
+		cdr = nil
+	}
+	if len(main) == 0 {
+		return cpeFileResult{outcome: cpeTransient, msg: "SUNAT no entregó el archivo."}, nil
+	}
+	return cpeFileResult{outcome: cpeGot, data: main, cdr: cdr}, nil
 }
 
-var errCpeToken = errors.New("sesión SOL vencida")
+// classifyCpeFailure decide si una respuesta que no es un archivo es «no lo tiene» (definitivo) o un error temporal.
+func classifyCpeFailure(status int, body []byte) (cpeOutcome, string) {
+	msg := cpeErrorMessage(body, status)
+	low := strings.ToLower(msg)
+	switch {
+	case status == http.StatusTooManyRequests || status == http.StatusRequestTimeout || status >= 500:
+		return cpeTransient, msg
+	case strings.Contains(low, "error processing your request"):
+		return cpeTransient, msg
+	case strings.Contains(low, "no hay resultados"), strings.Contains(low, "no existe"), strings.Contains(low, "not found"), status == http.StatusNotFound:
+		return cpeAbsent, msg
+	case status >= 400:
+		return cpeAbsent, msg
+	}
+	return cpeTransient, msg
+}
 
-// unzipFirst devuelve el primer archivo del ZIP (o los mismos bytes si no es un ZIP).
-func unzipFirst(raw []byte) []byte {
+// splitCpeZip separa lo que trae el ZIP de SUNAT: el archivo principal y, si lo hay, el CDR (un XML cuyo nombre empieza con «R-»).
+// Algo que no es un ZIP se devuelve tal cual como principal.
+func splitCpeZip(raw []byte) (main, cdr []byte) {
 	if len(raw) < 4 || raw[0] != 'P' || raw[1] != 'K' {
-		return raw
+		return raw, nil
 	}
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
-		return raw
+		return raw, nil
 	}
+	var names []string
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
 		}
-		rc, err := f.Open()
-		if err != nil {
-			return raw
+		rc, oerr := f.Open()
+		if oerr != nil {
+			return raw, nil
 		}
-		b, err := io.ReadAll(io.LimitReader(rc, 64<<20))
+		b, rerr := io.ReadAll(io.LimitReader(rc, 64<<20))
 		rc.Close()
-		if err != nil {
-			return raw
+		if rerr != nil {
+			return raw, nil
 		}
-		return b
+		names = append(names, f.Name)
+		base := f.Name
+		if i := strings.LastIndexAny(base, "/\\"); i >= 0 {
+			base = base[i+1:]
+		}
+		if strings.HasPrefix(strings.ToUpper(base), "R-") {
+			if cdr == nil {
+				cdr = b
+			}
+		} else if main == nil {
+			main = b
+		}
 	}
-	return raw
+	if len(names) > 1 {
+		log.Printf("sire-cpe: el ZIP de SUNAT trae %d archivos: %s", len(names), strings.Join(names, ", "))
+	}
+	if main == nil {
+		main = cdr
+	}
+	return main, cdr
+}
+
+// unzipFirst devuelve el archivo principal del ZIP (o los mismos bytes si no es un ZIP).
+func unzipFirst(raw []byte) []byte {
+	main, _ := splitCpeZip(raw)
+	return main
 }
 
 // cpeErrorMessage el motivo que da SUNAT cuando no entrega el archivo.
@@ -380,10 +496,17 @@ func cpeErrorMessage(body []byte, status int) string {
 }
 
 // run baja todo lo que está «en proceso» de la empresa, de a un comprobante, con una sola sesión SOL a la vez.
+//
+// Cada archivo (PDF, XML, CDR) se pide por separado y se reintenta solo ante un error temporal; uno que falle no frena a los
+// demás. Los comprobantes que quedaron con error temporal se vuelven a intentar al final de la tanda (hasta cpeMaxPasses
+// vueltas, con una pausa). Si SUNAT falla muchas veces seguidas se hace una pausa larga con sesión nueva, y si sigue así el resto
+// queda como «error temporal» para reintentarlo después. Un error temporal nunca se guarda como «SUNAT no lo tiene».
 func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 	mu := cpeLock(companyID)
 	mu.Lock()
 	defer mu.Unlock()
+	cpeActive.Store(companyID, true)
+	defer cpeActive.Delete(companyID)
 
 	ruc, err := s.InScope(companyID, allowed)
 	if err != nil {
@@ -398,30 +521,59 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 	}
 	defer closeSess()
 	served := 0
-	failAll := func(e error) {
-		msg := "No se pudo entrar a SOL."
-		var ae *SunatSolAccessError
-		if errors.As(e, &ae) {
-			msg = ae.Message
-		}
+	failAll := func(msg string) {
 		database.DB.Model(&models.SireCpeFile{}).Where("company_id = ? AND status = ?", companyID, models.SireCpeProcessing).
 			Updates(map[string]any{"status": models.SireCpeFailed, "error_message": truncateStr(msg, 600), "finished_at": time.Now()})
 	}
+	// open abre (o reabre) la sesión SOL; si no se puede, deja lo pendiente como error y avisa con false.
+	open := func() bool {
+		closeSess()
+		ns, oerr := s.openFn(companyID, allowed, userID)
+		if oerr != nil {
+			msg := "No se pudo entrar a SOL."
+			var ae *SunatSolAccessError
+			if errors.As(oerr, &ae) {
+				msg = ae.Message
+			}
+			failAll(msg)
+			return false
+		}
+		sess, served = ns, 0
+		return true
+	}
 
+	skip := map[uint]bool{}  // comprobantes que esperan la siguiente vuelta
+	again := map[uint]bool{} // los que tuvieron un error temporal en esta vuelta
+	// absent los archivos que SUNAT ya dijo no tener (por comprobante): no se vuelven a pedir en las otras vueltas.
+	absent := map[uint]map[string]string{}
+	pass, streak, trips := 1, 0, 0
 	for {
 		var row models.SireCpeFile
-		if err := database.DB.Omit("pdf", "xml", "cdr").Where("company_id = ? AND status = ?", companyID, models.SireCpeProcessing).
-			Order("id").First(&row).Error; err != nil {
-			return // no queda nada pendiente
+		q := database.DB.Omit("pdf", "xml", "cdr").Where("company_id = ? AND status = ?", companyID, models.SireCpeProcessing)
+		if len(skip) > 0 {
+			ids := make([]uint, 0, len(skip))
+			for id := range skip {
+				ids = append(ids, id)
+			}
+			q = q.Where("id NOT IN ?", ids)
+		}
+		if err := q.Order("id").First(&row).Error; err != nil {
+			if len(again) == 0 || pass >= cpeMaxPasses {
+				return // no queda nada pendiente
+			}
+			pass++
+			time.Sleep(cpePassPause)
+			closeSess() // la nueva vuelta entra con una sesión nueva
+			for id := range again {
+				delete(skip, id)
+			}
+			again = map[uint]bool{}
+			continue
 		}
 		if sess == nil || served >= cpeReopenEvery {
-			closeSess()
-			ns, oerr := s.openFn(companyID, allowed, userID)
-			if oerr != nil {
-				failAll(oerr)
+			if !open() {
 				return
 			}
-			sess, served = ns, 0
 		}
 		filtro := "2"
 		if row.Ruc == ruc {
@@ -434,68 +586,134 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 		if row.Want == "" {
 			wanted = cpeKindOrder
 		}
-		var codes []string
+		var kinds []string
 		for _, k := range wanted {
-			if !cpeHas(row, k) {
-				codes = append(codes, k)
+			if _, no := absent[row.ID][k]; !cpeHas(row, k) && !no {
+				kinds = append(kinds, k)
 			}
 		}
-		files := map[string][]byte{}
-		var lastMsg string
-		var terr error
-		for _, kind := range codes {
+
+		aborted := false
+		// fetch pide un archivo con hasta 1+len(cpeRetryWaits) intentos; si la sesión venció abre otra.
+		fetch := func(kind string) cpeFileResult {
 			code := cpeKindCode[kind]
-			data, msg, ferr := s.cpeFile(sess, id, code)
-			if errors.Is(ferr, errCpeToken) { // el token venció: se abre otra sesión y se reintenta este archivo una vez
-				closeSess()
-				ns, oerr := s.openFn(companyID, allowed, userID)
-				if oerr != nil {
-					failAll(oerr)
-					return
+			for attempt := 0; ; attempt++ {
+				res, ferr := s.cpeFile(sess, id, code)
+				if errors.Is(ferr, errCpeToken) { // el token venció: se abre otra sesión y se reintenta este archivo
+					if !open() {
+						aborted = true
+						return cpeFileResult{outcome: cpeTransient, msg: "No se pudo entrar a SOL."}
+					}
+					res, ferr = s.cpeFile(sess, id, code)
+					if ferr != nil {
+						res = cpeFileResult{outcome: cpeTransient, msg: "SUNAT rechazó la sesión de consulta (no autorizado)."}
+					}
 				}
-				sess, served = ns, 0
-				data, msg, ferr = s.cpeFile(sess, id, code)
+				if res.outcome != cpeTransient || attempt >= len(cpeRetryWaits) {
+					return res
+				}
+				time.Sleep(cpeRetryWaits[attempt])
 			}
-			if ferr != nil {
-				terr = ferr
-				break
+		}
+
+		files := map[string][]byte{}
+		var absentMsg, transMsg string
+		transient := false
+		for _, kind := range kinds {
+			if _, got := files[kind]; got { // el CDR ya llegó dentro del ZIP del XML
+				continue
 			}
-			if len(data) > 0 {
-				files[kind] = data
-			} else if msg != "" {
-				lastMsg = msg
+			res := fetch(kind)
+			if aborted {
+				return
+			}
+			switch res.outcome {
+			case cpeGot:
+				files[kind] = res.data
+				streak = 0
+				if kind == "xml" && len(res.cdr) > 0 && !row.HasCDR {
+					files["cdr"] = res.cdr
+				}
+			case cpeAbsent:
+				if absent[row.ID] == nil {
+					absent[row.ID] = map[string]string{}
+				}
+				absent[row.ID][kind] = res.msg
+				streak = 0 // SUNAT sí respondió: el servicio está bien
+			default:
+				transient = true
+				transMsg = res.msg
+				streak++
 			}
 			time.Sleep(cpePauseBetween)
 		}
 		served++
 
-		now := time.Now()
-		upd := map[string]any{"finished_at": now}
-		hadSome := row.HasPDF || row.HasXML || row.HasCDR
+		upd := map[string]any{}
 		for kind, data := range files {
 			upd[kind] = data
 			upd["has_"+kind] = true
 		}
-		hasAny := hadSome || len(files) > 0
-		switch {
-		case terr != nil:
-			upd["status"], upd["error_message"] = models.SireCpeFailed, truncateStr("No se pudo consultar a SUNAT: "+terr.Error(), 600)
-			if hasAny {
+		hasAny := row.HasPDF || row.HasXML || row.HasCDR || len(files) > 0
+		for _, k := range cpeKindOrder { // el motivo que dio SUNAT (en esta vuelta o en una anterior)
+			if m, no := absent[row.ID][k]; no {
+				absentMsg = m
+			}
+		}
+		missingAbsent := absentMsg != ""
+		if transient && pass < cpeMaxPasses {
+			// Lo que llegó se guarda; el comprobante sigue «en proceso» hasta la siguiente vuelta.
+			upd["error_message"] = truncateStr("Reintentando: "+transMsg, 600)
+			skip[row.ID], again[row.ID] = true, true
+		} else {
+			upd["finished_at"] = time.Now()
+			switch {
+			case !transient && !hasAny:
+				if absentMsg == "" {
+					absentMsg = "SUNAT no tiene archivos de este comprobante."
+				}
+				upd["status"], upd["error_message"] = models.SireCpeMissing, truncateStr(absentMsg, 600)
+			case !transient:
+				upd["status"], upd["error_message"] = models.SireCpeReady, ""
+				if missingAbsent {
+					upd["error_message"] = truncateStr("Faltan archivos: "+absentMsg, 600)
+				}
+			case hasAny:
 				upd["status"] = models.SireCpeReady
+				upd["error_message"] = truncateStr("Faltan archivos: "+transMsg+" (error temporal de SUNAT: vuelva a pedirlos).", 600)
+			default:
+				attempts := row.Attempts + 1
+				upd["attempts"] = attempts
+				if attempts >= cpeMaxAttempts {
+					upd["status"] = models.SireCpeMissing
+					upd["error_message"] = truncateStr(fmt.Sprintf("SUNAT no lo entregó tras %d intentos: %s", attempts, transMsg), 600)
+				} else {
+					upd["status"] = models.SireCpeFailed
+					upd["error_message"] = truncateStr("Error temporal de SUNAT: "+transMsg+" Se puede reintentar.", 600)
+				}
 			}
-			closeSess() // la próxima vez entra con una sesión nueva
-		case !hasAny:
-			if lastMsg == "" {
-				lastMsg = "SUNAT no tiene archivos de este comprobante."
-			}
-			upd["status"], upd["error_message"] = models.SireCpeMissing, truncateStr(lastMsg, 600)
-		default:
-			upd["status"], upd["error_message"] = models.SireCpeReady, ""
-			if len(files) < len(codes) && lastMsg != "" { // llegaron unos archivos y otros no
-				upd["error_message"] = truncateStr("Faltan archivos: "+lastMsg, 600)
+			if len(files) > 0 {
+				upd["attempts"] = 0
 			}
 		}
 		database.DB.Model(&models.SireCpeFile{}).Where("id = ?", row.ID).Updates(upd)
+		if !(transient && pass < cpeMaxPasses) {
+			delete(absent, row.ID)
+		}
+
+		// Muchos fallos temporales seguidos: SUNAT no está bien ahora. Pausa larga con sesión nueva; si sigue igual, se deja el resto.
+		if streak >= cpeBreakerAfter {
+			trips++
+			if trips >= cpeBreakerTrips {
+				failAll("SUNAT no está respondiendo bien en este momento. Vuelva a intentarlo en unos minutos.")
+				return
+			}
+			time.Sleep(cpeBreakerPause)
+			if !open() {
+				return
+			}
+			streak = 0
+		}
 	}
 }
 
@@ -546,28 +764,58 @@ func cpeRowFile(r models.SireCpeFile, kind string) (data []byte, name, ctype str
 	return nil, "", ""
 }
 
-// Zip arma un ZIP con los archivos de los comprobantes pedidos (ids vacíos = todos los listos del libro/periodo).
+// cpeStatusText el estado de un comprobante en palabras, para el resumen del ZIP.
+func cpeStatusText(r models.SireCpeFile) string {
+	switch r.Status {
+	case models.SireCpeReady:
+		if r.HasPDF && r.HasXML && r.HasCDR {
+			return "Completo"
+		}
+		return "Parcial"
+	case models.SireCpeMissing:
+		return "SUNAT no lo entrega"
+	case models.SireCpeFailed:
+		return "Error temporal: reintentar"
+	}
+	return "Descargando"
+}
+
+func cpeYesNo(b bool) string {
+	if b {
+		return "Sí"
+	}
+	return "No"
+}
+
+// Zip arma un ZIP con los archivos de los comprobantes pedidos (ids vacíos = todos los listos del libro/periodo) y un
+// resumen.csv con el estado de cada uno y lo que le falta.
 func (s *SireCpeService) Zip(companyID uint, ids []uint, libro, period string, kinds []string) ([]byte, int, error) {
 	kinds, kerr := NormalizeCpeKinds(kinds)
 	if kerr != nil {
 		return nil, 0, kerr
 	}
-	q := database.DB.Where("company_id = ? AND status = ?", companyID, models.SireCpeReady)
-	if len(ids) > 0 {
-		q = q.Where("id IN ?", ids)
-	}
-	if l := strings.ToLower(strings.TrimSpace(libro)); l != "" {
-		q = q.Where("libro = ?", l)
-	}
-	if p := strings.TrimSpace(period); p != "" {
-		q = q.Where("period = ?", p)
+	filter := func(q *gorm.DB) *gorm.DB {
+		if len(ids) > 0 {
+			q = q.Where("id IN ?", ids)
+		}
+		if l := strings.ToLower(strings.TrimSpace(libro)); l != "" {
+			q = q.Where("libro = ?", l)
+		}
+		if p := strings.TrimSpace(period); p != "" {
+			q = q.Where("period = ?", p)
+		}
+		return q
 	}
 	var rows []models.SireCpeFile
-	if err := q.Order("id").Limit(cpeMaxZip).Find(&rows).Error; err != nil {
+	if err := filter(database.DB.Where("company_id = ? AND status = ?", companyID, models.SireCpeReady)).Order("id").Limit(cpeMaxZip).Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
 	if len(rows) == 0 {
 		return nil, 0, sireErr(SireErrInvalidParams, "No hay comprobantes descargados para empaquetar.", "")
+	}
+	var all []models.SireCpeFile
+	if err := filter(database.DB.Omit("pdf", "xml", "cdr").Where("company_id = ?", companyID)).Order("id").Limit(cpeMaxZip).Find(&all).Error; err != nil {
+		return nil, 0, err
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -585,6 +833,16 @@ func (s *SireCpeService) Zip(companyID uint, ids []uint, libro, period string, k
 				return nil, 0, err
 			}
 		}
+	}
+	if w, err := zw.Create("resumen.csv"); err == nil {
+		_, _ = w.Write([]byte("\xEF\xBB\xBF")) // para que Excel lea bien las tildes
+		cw := csv.NewWriter(w)
+		_ = cw.Write([]string{"RUC emisor", "Tipo", "Serie", "Número", "Estado", "PDF", "XML", "CDR", "Detalle"})
+		sort.SliceStable(all, func(i, j int) bool { return all[i].ID < all[j].ID })
+		for _, r := range all {
+			_ = cw.Write([]string{r.Ruc, r.Tipo, r.Serie, r.Numero, cpeStatusText(r), cpeYesNo(r.HasPDF), cpeYesNo(r.HasXML), cpeYesNo(r.HasCDR), r.ErrorMessage})
+		}
+		cw.Flush()
 	}
 	if err := zw.Close(); err != nil {
 		return nil, 0, err

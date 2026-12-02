@@ -121,6 +121,8 @@ func main() {
 	services.StartAuthEventsPurgeLoop()
 	services.StartSupervisorAutomationLoop()
 	services.StartSunatBuzonNightlySync()
+	// Descargas de comprobantes (SIRE) que quedaron a medias por un reinicio: se retoman solas.
+	services.NewSireCpeService().ResumePending()
 
 	addr := ":" + config.AppConfig.ServerPort
 	log.Printf("Servidor en http://localhost%s", addr)

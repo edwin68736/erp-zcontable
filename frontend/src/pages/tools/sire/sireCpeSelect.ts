@@ -81,15 +81,27 @@ export function progressLabel(l: SireCpeLine, kinds: SireCpeKind[]): { text: str
       return { text: `Parcial (${have.join(', ')})`, tone: 'warn' };
     }
     case 'en_proceso':
-      return { text: 'Descargando…', tone: 'busy' };
+      return { text: (l.error_message ?? '').startsWith('Reintentando') ? 'Reintentando…' : 'Descargando…', tone: 'busy' };
     case 'sin_cpe':
-      return { text: 'Sin CPE en SUNAT', tone: 'bad' };
+      return { text: 'SUNAT no lo entrega', tone: 'bad' };
     default:
       return {
-        text: l.status === 'error' ? 'Con error: reintentar' : 'Pendiente',
-        tone: l.status === 'error' ? 'bad' : 'muted',
+        text: l.status === 'error' ? 'Error temporal: reintentar' : 'Pendiente',
+        tone: l.status === 'error' ? 'warn' : 'muted',
       };
   }
+}
+
+/**
+ * Los que no se pudieron bajar: con error temporal de SUNAT (se vuelven a pedir solos en «Siguientes pendientes») y los que
+ * SUNAT no entrega (no se piden solos; se pueden volver a intentar a mano).
+ */
+export function failedLines(lines: SireCpeLine[]): { temporary: SireCpeLine[]; absent: SireCpeLine[] } {
+  const none = (l: SireCpeLine) => !l.has_pdf && !l.has_xml && !l.has_cdr;
+  return {
+    temporary: lines.filter((l) => l.status === 'error' && none(l)),
+    absent: lines.filter((l) => l.status === 'sin_cpe' && none(l)),
+  };
 }
 
 /** «1234.5» o «1,234.50» → «1,234.50»; si no es un número se deja tal cual. */

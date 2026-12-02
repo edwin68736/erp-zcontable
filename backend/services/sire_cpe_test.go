@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"io"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,9 +55,11 @@ func cpeSetup(t *testing.T, sess *fakeCpeConsulta) (*SireCpeService, uint) {
 	if sqlDB, err := db.DB(); err == nil {
 		sqlDB.SetMaxOpenConns(1)
 	}
-	old := cpePauseBetween
+	old, oldWaits, oldBreaker, oldPass := cpePauseBetween, cpeRetryWaits, cpeBreakerPause, cpePassPause
 	cpePauseBetween = time.Millisecond
-	t.Cleanup(func() { cpePauseBetween = old })
+	cpeRetryWaits = []time.Duration{time.Millisecond, time.Millisecond}
+	cpeBreakerPause, cpePassPause = time.Millisecond, time.Millisecond
+	t.Cleanup(func() { cpePauseBetween, cpeRetryWaits, cpeBreakerPause, cpePassPause = old, oldWaits, oldBreaker, oldPass })
 	co := models.Company{RUC: "20123456789", BusinessName: "Empresa SAC", Status: "activo", ClientType: models.CompanyClientTypeEstudio}
 	if err := db.Create(&co).Error; err != nil {
 		t.Fatal(err)
@@ -163,8 +166,8 @@ func TestCpe_BajaLosTresArchivos(t *testing.T) {
 		t.Fatalf("Zip: %v %d", err, count)
 	}
 	zr, _ := zip.NewReader(bytes.NewReader(zdata), int64(len(zdata)))
-	if len(zr.File) != 6 {
-		t.Errorf("el ZIP trae %d archivos, quiero 6", len(zr.File))
+	if len(zr.File) != 7 { // 3 archivos por comprobante + resumen.csv
+		t.Errorf("el ZIP trae %d archivos, quiero 7", len(zr.File))
 	}
 	if _, name, _, ferr := svc.File(cid, rows[0].ID, "cdr"); ferr != nil || name != "R-20123456789-01-FF01-00000060.xml" {
 		t.Errorf("nombre del CDR: %q %v", name, ferr)
@@ -317,7 +320,7 @@ func TestCpe_ElegirTiposYCompletarLoQueFalta(t *testing.T) {
 		t.Fatal(err)
 	}
 	zr, _ := zip.NewReader(bytes.NewReader(z), int64(len(z)))
-	if len(zr.File) != 1 || !strings.HasSuffix(zr.File[0].Name, ".xml") {
+	if len(zr.File) != 2 || !strings.HasSuffix(zr.File[0].Name, ".xml") || zr.File[1].Name != "resumen.csv" {
 		t.Errorf("ZIP de XML: %d archivos", len(zr.File))
 	}
 	if _, err := svc.Start(cid, nil, 1, ref, []string{"zip"}); err == nil {
@@ -340,5 +343,241 @@ func TestCpe_TopePorTanda(t *testing.T) {
 	var se *SireError
 	if !errors.As(err, &se) || !strings.Contains(se.Message, "250 comprobantes por vez") {
 		t.Fatalf("251 comprobantes debían rechazarse: %v", err)
+	}
+}
+
+const cpeGenericError = `{"message":"There was an error processing your request. It has been logged (ID 1fd23946e120b82f)."}`
+
+func cpeZipMulti(t *testing.T, files ...[2]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, f := range files {
+		fw, _ := w.Create(f[0])
+		_, _ = fw.Write([]byte(f[1]))
+	}
+	_ = w.Close()
+	return []byte(`{"nomArchivo":"x.zip","valArchivo":"` + base64.StdEncoding.EncodeToString(buf.Bytes()) + `"}`)
+}
+
+func TestCpe_ClasificaLasRespuestasDeSunat(t *testing.T) {
+	cases := []struct {
+		status int
+		body   string
+		want   cpeOutcome
+	}{
+		{500, cpeGenericError, cpeTransient},
+		{400, cpeGenericError, cpeTransient}, // el mensaje manda, no el código
+		{503, ``, cpeTransient},
+		{429, ``, cpeTransient},
+		{422, `{"errors":[{"codError":"113","desError":"El comprobante no existe"}]}`, cpeAbsent},
+		{404, `{"message":"Resource not found"}`, cpeAbsent},
+		{422, `{"msg":"No hay resultados para la consulta realizada."}`, cpeAbsent},
+	}
+	for _, c := range cases {
+		if got, msg := classifyCpeFailure(c.status, []byte(c.body)); got != c.want {
+			t.Errorf("HTTP %d %q: %v (%s), quería %v", c.status, c.body, got, msg, c.want)
+		}
+	}
+}
+
+// Un error temporal de SUNAT se reintenta solo y el comprobante se baja completo.
+func TestCpe_ErrorTemporalSeReintentaYSeRecupera(t *testing.T) {
+	seen := map[string]int{}
+	sess := &fakeCpeConsulta{respond: func(p string) (int, []byte) {
+		seen[p]++
+		if seen[p] <= 2 { // los dos primeros intentos de cada archivo fallan
+			return 500, []byte(cpeGenericError)
+		}
+		return 200, cpeZipJSON(t, "a.bin", "contenido")
+	}}
+	svc, cid := cpeSetup(t, sess)
+	if _, err := svc.Start(cid, nil, 1, []CpeRef{{Ruc: "20604778191", Tipo: "01", Serie: "E001", Numero: "9"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows := cpeWait(t, cid)
+	if rows[0].Status != models.SireCpeReady || !rows[0].HasPDF || !rows[0].HasXML || !rows[0].HasCDR || rows[0].ErrorMessage != "" {
+		t.Fatalf("debía recuperarse: %+v", rows[0])
+	}
+}
+
+// Un error temporal nunca se guarda como «SUNAT no lo tiene» a la primera: queda como error (pendiente) y solo tras varios
+// intentos seguidos sin entregar nada se da por «SUNAT no lo entrega».
+func TestCpe_ErrorTemporalNoEsSinCpe(t *testing.T) {
+	sess := &fakeCpeConsulta{respond: func(p string) (int, []byte) { return 500, []byte(cpeGenericError) }}
+	svc, cid := cpeSetup(t, sess)
+	ref := []CpeRef{{Ruc: "20100047218", Tipo: "01", Serie: "FN01", Numero: "46064975"}}
+	for intento := 1; intento <= cpeMaxAttempts; intento++ {
+		if _, err := svc.Start(cid, nil, 1, ref, nil); err != nil {
+			t.Fatal(err)
+		}
+		rows := cpeWait(t, cid)
+		r := rows[0]
+		if intento < cpeMaxAttempts {
+			if r.Status != models.SireCpeFailed || !strings.Contains(r.ErrorMessage, "Error temporal") || r.Attempts != intento {
+				t.Fatalf("intento %d: debía quedar como error temporal: %+v", intento, r)
+			}
+			continue
+		}
+		if r.Status != models.SireCpeMissing || !strings.Contains(r.ErrorMessage, "tras 3 intentos") {
+			t.Fatalf("tras %d intentos debía darse por «SUNAT no lo entrega»: %+v", intento, r)
+		}
+	}
+}
+
+// Un archivo que falla no frena a los demás: el XML llega aunque el PDF falle y el CDR no exista.
+func TestCpe_UnArchivoNoFrenaAlOtro(t *testing.T) {
+	sess := &fakeCpeConsulta{respond: func(p string) (int, []byte) {
+		switch {
+		case strings.HasSuffix(p, "/01"):
+			return 500, []byte(cpeGenericError)
+		case strings.HasSuffix(p, "/02"):
+			return 200, cpeZipJSON(t, "a.xml", "<Invoice/>")
+		}
+		return 422, []byte(`{"msg":"No hay resultados para la consulta realizada."}`)
+	}}
+	svc, cid := cpeSetup(t, sess)
+	if _, err := svc.Start(cid, nil, 1, []CpeRef{{Ruc: "20604778191", Tipo: "01", Serie: "E001", Numero: "9"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows := cpeWait(t, cid)
+	r := rows[0]
+	if r.Status != models.SireCpeReady || !r.HasXML || r.HasPDF || r.HasCDR || string(r.XML) != "<Invoice/>" {
+		t.Fatalf("el XML debía guardarse: %+v", r)
+	}
+	if !strings.Contains(r.ErrorMessage, "Faltan archivos") {
+		t.Errorf("debía avisar lo que falta: %q", r.ErrorMessage)
+	}
+	// «No hay resultados» es definitivo: el CDR se pidió una sola vez (el PDF, en cambio, se reintentó).
+	cdr := 0
+	for _, c := range sess.calls {
+		if strings.HasSuffix(c, "/03") {
+			cdr++
+		}
+	}
+	if cdr != 1 {
+		t.Errorf("el CDR que SUNAT dice no tener se pidió %d veces", cdr)
+	}
+}
+
+// Si SUNAT mete el CDR dentro del ZIP del XML, se guarda de ahí y no se pide aparte.
+func TestCpe_CdrDentroDelZipDelXml(t *testing.T) {
+	sess := &fakeCpeConsulta{respond: func(p string) (int, []byte) {
+		switch {
+		case strings.HasSuffix(p, "/01"):
+			return 200, cpeZipJSON(t, "a.pdf", "%PDF")
+		case strings.HasSuffix(p, "/02"):
+			return 200, cpeZipMulti(t, [2]string{"20604778191-01-E001-9.xml", "<Invoice/>"}, [2]string{"R-20604778191-01-E001-9.xml", "<ApplicationResponse/>"})
+		}
+		return 500, []byte(cpeGenericError)
+	}}
+	svc, cid := cpeSetup(t, sess)
+	if _, err := svc.Start(cid, nil, 1, []CpeRef{{Ruc: "20604778191", Tipo: "01", Serie: "E001", Numero: "9"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r := cpeWait(t, cid)[0]
+	if r.Status != models.SireCpeReady || string(r.XML) != "<Invoice/>" || string(r.CDR) != "<ApplicationResponse/>" || !r.HasCDR {
+		t.Fatalf("XML y CDR del mismo ZIP: %+v xml=%q cdr=%q", r, r.XML, r.CDR)
+	}
+	for _, c := range sess.calls {
+		if strings.HasSuffix(c, "/03") {
+			t.Errorf("no debía pedir el CDR aparte: %v", sess.calls)
+		}
+	}
+}
+
+// Si SUNAT falla muchas veces seguidas se pausa y, si sigue igual, lo pendiente queda como error temporal (no se cuelga).
+func TestCpe_SunatCaidoNoSeCuelga(t *testing.T) {
+	sess := &fakeCpeConsulta{respond: func(p string) (int, []byte) { return 503, nil }}
+	svc, cid := cpeSetup(t, sess)
+	opens := 0
+	svc.openFn = func(uint, []uint, uint) (cpeSession, error) { opens++; return sess, nil }
+	refs := []CpeRef{}
+	for i := 1; i <= 12; i++ {
+		refs = append(refs, CpeRef{Ruc: "20604778191", Tipo: "01", Serie: "E001", Numero: strconv.Itoa(i)})
+	}
+	if _, err := svc.Start(cid, nil, 1, refs, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows := cpeWait(t, cid)
+	for _, r := range rows {
+		if r.Status == models.SireCpeMissing || r.Status == models.SireCpeProcessing {
+			t.Fatalf("con SUNAT caído no debe darse por «sin CPE»: %+v", r)
+		}
+	}
+	if opens < 2 {
+		t.Errorf("tras las pausas debía abrir sesiones nuevas: %d", opens)
+	}
+}
+
+// Al arrancar el servidor se retoma lo que quedó «en proceso» y se da por interrumpido lo que lleva demasiado.
+func TestCpe_ReanudaLoPendienteAlArrancar(t *testing.T) {
+	sess := &fakeCpeConsulta{respond: func(p string) (int, []byte) { return 200, cpeZipJSON(t, "a.bin", "contenido") }}
+	svc, cid := cpeSetup(t, sess)
+	mk := func(num string, created time.Time) {
+		row := models.SireCpeFile{CompanyID: cid, Ruc: "20604778191", Tipo: "01", Serie: "E001", Numero: num, Lado: "receptor", Status: models.SireCpeProcessing, Want: "pdf", CreatedAt: created}
+		if err := database.DB.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("1", time.Now().Add(-10*time.Minute))
+	mk("2", time.Now().Add(-5*time.Hour))
+	svc.ResumePending()
+	rows := cpeWait(t, cid)
+	if rows[0].Status != models.SireCpeReady || !rows[0].HasPDF {
+		t.Errorf("lo reciente debía retomarse: %+v", rows[0])
+	}
+	if rows[1].Status != models.SireCpeFailed || !strings.Contains(rows[1].ErrorMessage, "interrumpió") {
+		t.Errorf("lo viejo debía darse por interrumpido: %+v", rows[1])
+	}
+}
+
+// Una cola que sigue corriendo no se da por interrumpida aunque lleve más de 45 minutos.
+func TestCpe_ColaActivaNoSeExpira(t *testing.T) {
+	svc, cid := cpeSetup(t, &fakeCpeConsulta{})
+	row := models.SireCpeFile{CompanyID: cid, Ruc: "20604778191", Tipo: "01", Serie: "E001", Numero: "1", Lado: "receptor", Status: models.SireCpeProcessing, CreatedAt: time.Now().Add(-2 * time.Hour)}
+	if err := database.DB.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	cpeActive.Store(cid, true)
+	svc.expireStale(cid)
+	var cur models.SireCpeFile
+	database.DB.First(&cur, row.ID)
+	if cur.Status != models.SireCpeProcessing {
+		t.Fatalf("con la cola activa no debía expirar: %s", cur.Status)
+	}
+	cpeActive.Delete(cid)
+	svc.expireStale(cid)
+	database.DB.First(&cur, row.ID)
+	if cur.Status != models.SireCpeFailed {
+		t.Fatalf("sin cola activa sí debía expirar: %s", cur.Status)
+	}
+}
+
+// El ZIP trae un resumen.csv con el estado de todos, también de los que no se pudieron bajar.
+func TestCpe_ZipTraeResumen(t *testing.T) {
+	svc, cid := cpeSetup(t, &fakeCpeConsulta{})
+	ok := models.SireCpeFile{CompanyID: cid, Ruc: "20604778191", Tipo: "01", Serie: "E001", Numero: "1", Lado: "receptor", Status: models.SireCpeReady, HasPDF: true, PDF: []byte("%PDF")}
+	bad := models.SireCpeFile{CompanyID: cid, Ruc: "20100047218", Tipo: "01", Serie: "FN01", Numero: "7", Lado: "receptor", Status: models.SireCpeMissing, ErrorMessage: "SUNAT no lo entregó tras 3 intentos"}
+	database.DB.Create(&ok)
+	database.DB.Create(&bad)
+	z, n, err := svc.Zip(cid, []uint{ok.ID, bad.ID}, "", "", nil)
+	if err != nil || n != 1 {
+		t.Fatalf("Zip: %v %d", err, n)
+	}
+	zr, _ := zip.NewReader(bytes.NewReader(z), int64(len(z)))
+	var csvText string
+	for _, f := range zr.File {
+		if f.Name == "resumen.csv" {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			csvText = string(b)
+		}
+	}
+	for _, want := range []string{"E001,1,Parcial", "FN01,7,SUNAT no lo entrega", "tras 3 intentos"} {
+		if !strings.Contains(csvText, want) {
+			t.Errorf("el resumen no trae %q:\n%s", want, csvText)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cpeLineKey, type SireCpeLine } from '../../../services/sire';
-import { CPE_BATCH, batchOf, chunk, countPending, fmtCpeTotal, isPending, lineProgress, nextPending, progressLabel } from './sireCpeSelect';
+import { CPE_BATCH, batchOf, chunk, countPending, failedLines, fmtCpeTotal, isPending, lineProgress, nextPending, progressLabel } from './sireCpeSelect';
 
 const line = (n: number, over: Partial<SireCpeLine> = {}): SireCpeLine => ({
   ruc: '20100000001',
@@ -76,6 +76,21 @@ describe('descarga de CPE por tandas', () => {
     expect(batchOf(lines, new Set([cpeLineKey(lines[5])]))).toEqual([cpeLineKey(lines[5])]);
   });
 
+  it('separa los fallidos: error temporal (se piden solos) y los que SUNAT no entrega', () => {
+    const lines = [
+      line(1, { status: 'error' }),
+      line(2, { status: 'sin_cpe' }),
+      line(3, { status: 'listo', has_pdf: true }),
+      line(4, { status: 'error', has_xml: true }), // con algo bajado no cuenta como fallido
+    ];
+    const f = failedLines(lines);
+    expect(f.temporary.map((l) => l.numero)).toEqual([lines[0].numero]);
+    expect(f.absent.map((l) => l.numero)).toEqual([lines[1].numero]);
+    // Un error temporal sigue siendo pendiente (entra en «Siguientes pendientes»); lo que SUNAT no entrega, no.
+    expect(isPending(lines[0], [...ALL])).toBe(true);
+    expect(isPending(lines[1], [...ALL])).toBe(false);
+  });
+
   it('parte una lista en tandas', () => {
     expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
     expect(chunk([], 3)).toEqual([]);
@@ -95,7 +110,10 @@ describe('descarga de CPE por tandas', () => {
       ),
     ).toEqual({ text: 'Completo', tone: 'ok' });
     expect(progressLabel(line(1), [...ALL]).text).toBe('Pendiente');
-    expect(progressLabel(line(1, { status: 'error' }), [...ALL]).text).toContain('reintentar');
+    expect(progressLabel(line(1, { status: 'error' }), [...ALL])).toEqual({ text: 'Error temporal: reintentar', tone: 'warn' });
+    expect(progressLabel(line(1, { status: 'sin_cpe' }), [...ALL]).text).toBe('SUNAT no lo entrega');
+    expect(progressLabel(line(1, { status: 'en_proceso', error_message: 'Reintentando: HTTP 503' }), [...ALL]).text).toBe('Reintentando…');
+    expect(progressLabel(line(1, { status: 'en_proceso' }), [...ALL]).text).toBe('Descargando…');
     expect(fmtCpeTotal('1234.5')).toBe('1,234.50');
     expect(fmtCpeTotal('1,234.50')).toBe('1,234.50');
     expect(fmtCpeTotal(undefined)).toBe('—');
