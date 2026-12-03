@@ -138,7 +138,11 @@ function debtSelectSearchTextFromSuggestion(l: SettlementPaymentSuggestion): str
   return [l.document_number, l.concept, l.period_ym, String(l.document_id)].filter(Boolean).join(' ');
 }
 
-type ManualAllocRow = { key: string; doc: string; amt: string };
+/** Línea de imputación manual: una deuda existente (`doc`) o, con `newDebt`, una deuda nueva que se crea al guardar el pago. */
+type ManualAllocRow = { key: string; doc: string; amt: string; newDebt?: { description: string; period: string } };
+
+/** ¿La línea tiene deuda (existente o nueva) y monto? */
+const isFilledAllocRow = (l: ManualAllocRow): boolean => (l.newDebt ? l.newDebt.description.trim() !== '' : l.doc.trim() !== '') && Number(l.amt) > 0;
 
 /** Tipo de pago inferido en altas: según FIFO, deuda única o líneas manuales con monto. */
 function derivePaymentType(
@@ -151,7 +155,7 @@ function derivePaymentType(
     const n = Number(documentId);
     return Number.isFinite(n) && n > 0 ? 'applied' : 'on_account';
   }
-  const lines = manualAlloc.filter((l) => l.doc.trim() && Number(l.amt) > 0);
+  const lines = manualAlloc.filter(isFilledAllocRow);
   return lines.length > 0 ? 'applied' : 'on_account';
 }
 
@@ -165,6 +169,8 @@ const PaymentForm = () => {
 
   const canCreate = useMemo(() => auth.hasPermission(P.paymentsCreate), []);
   const canEdit = useMemo(() => auth.hasPermission(P.paymentsUpdate), []);
+  // Crear una deuda nueva dentro del pago exige además el permiso de crear deudas.
+  const canCreateDebts = useMemo(() => auth.hasPermission(P.documentsCreate), []);
   const canUpsert = isEdit ? canEdit : canCreate;
   const canIssueComprobante = useMemo(
     () => auth.hasPermission(P.paymentsIssueComprobante) || auth.hasPermission(P.paymentsIssueTukifac),
@@ -324,11 +330,14 @@ const PaymentForm = () => {
     return bal > 0.005 && Number.isFinite(amt) && Math.abs(amt - bal) < 0.02;
   };
 
+  // Una deuda nueva se cobra completa por definición (su monto es el de la deuda).
+  const isRowFullyImputed = (l: ManualAllocRow): boolean => (l.newDebt ? Number(l.amt) > 0 : isLineFullyImputed(l.doc, l.amt));
+
   const canUseDiscount = useMemo(() => {
     if (isEdit || effectivePaymentType !== 'applied' || applyMode === 'fifo') return false;
     if (applyMode === 'manual') {
-      const lines = manualAlloc.filter((l) => l.doc && Number(l.amt) > 0);
-      return lines.length > 0 && lines.every((l) => isLineFullyImputed(l.doc, l.amt));
+      const lines = manualAlloc.filter(isFilledAllocRow);
+      return lines.length > 0 && lines.every(isRowFullyImputed);
     }
     if (applyMode === 'single' && documentId) {
       const bal = resolveDebtBalance(documentId);
@@ -625,9 +634,12 @@ const PaymentForm = () => {
         return;
       }
       if (applyMode === 'manual') {
-        const lines = manualAlloc
-          .filter((l) => l.doc && Number(l.amt) > 0)
-          .map((l) => ({ document_id: Number(l.doc), amount: Number(l.amt) }));
+        const badNew = manualAlloc.find((l) => l.newDebt && Number(l.amt) > 0 && !l.newDebt.description.trim());
+        if (badNew || manualAlloc.some((l) => l.newDebt && l.newDebt.description.trim() && !(Number(l.amt) > 0))) {
+          setError('Cada deuda nueva requiere descripción y monto mayor a 0');
+          return;
+        }
+        const lines = manualAlloc.filter(isFilledAllocRow).map((l) => ({ amount: Number(l.amt) }));
         if (lines.length === 0) {
           setError('Indique al menos una línea de imputación manual');
           return;
@@ -682,9 +694,17 @@ const PaymentForm = () => {
         payload.allocation_mode = 'fifo';
       } else if (applyMode === 'manual') {
         payload.allocation_mode = 'manual';
-        payload.allocations = manualAlloc
-          .filter((l) => l.doc && Number(l.amt) > 0)
-          .map((l) => ({ document_id: Number(l.doc), amount: Number(l.amt) }));
+        payload.allocations = manualAlloc.filter(isFilledAllocRow).map((l) =>
+          l.newDebt
+            ? {
+                new_debt: {
+                  description: l.newDebt.description.trim(),
+                  amount: Number(l.amt),
+                  ...(l.newDebt.period.trim() ? { accounting_period: l.newDebt.period.trim() } : {}),
+                },
+              }
+            : { document_id: Number(l.doc), amount: Number(l.amt) },
+        );
       } else if (documentId && Number.isFinite(documentIdNum) && documentIdNum > 0) {
         payload.document_id = documentIdNum;
       }
@@ -935,8 +955,44 @@ const PaymentForm = () => {
                   {manualAlloc.map((row, idx) => (
                     <div
                       key={row.key}
-                      className="grid grid-cols-[1fr_2.75rem] gap-x-2 gap-y-2 items-end md:grid-cols-[minmax(0,1fr)_7.5rem_auto]"
+                      className={`grid grid-cols-[1fr_2.75rem] gap-x-2 gap-y-2 items-end ${
+                        row.newDebt ? '!grid-cols-[minmax(0,1fr)_7rem_2.75rem] rounded-lg border border-primary-200 bg-primary-50/40 p-2' : 'md:grid-cols-[minmax(0,1fr)_7.5rem_auto]'
+                      }`}
                     >
+                      {row.newDebt ? (
+                        <>
+                          <div className="col-span-3 min-w-0">
+                            <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-primary-100 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wide text-primary-800">
+                              <i className="fas fa-plus" aria-hidden /> Nueva deuda
+                            </span>
+                            <input
+                              type="text"
+                              maxLength={500}
+                              placeholder="Descripción (p. ej. Reposición de clave SOL)"
+                              aria-label="Descripción de la nueva deuda"
+                              value={row.newDebt.description}
+                              onChange={(ev) => {
+                                const n = [...manualAlloc];
+                                n[idx] = { ...n[idx], newDebt: { ...(n[idx].newDebt as { description: string; period: string }), description: ev.target.value } };
+                                setManualAlloc(n);
+                              }}
+                              className="w-full min-w-0 px-3 py-2.5 md:py-2 rounded-lg border border-slate-300 text-sm"
+                            />
+                          </div>
+                          <input
+                            type="month"
+                            aria-label="Periodo de la nueva deuda"
+                            title="Periodo contable de la deuda (si lo deja vacío se usa el de la liquidación o el mes del pago)"
+                            value={row.newDebt.period}
+                            onChange={(ev) => {
+                              const n = [...manualAlloc];
+                              n[idx] = { ...n[idx], newDebt: { ...(n[idx].newDebt as { description: string; period: string }), period: ev.target.value } };
+                              setManualAlloc(n);
+                            }}
+                            className="w-full min-w-0 px-2 py-2.5 md:py-2 rounded-lg border border-slate-300 text-sm"
+                          />
+                        </>
+                      ) : (
                       <div className="col-span-2 min-w-0 md:col-span-1">
                       <SearchableSelect
                         value={row.doc}
@@ -954,16 +1010,17 @@ const PaymentForm = () => {
                         options={manualDebtSelectOptions}
                       />
                       </div>
+                      )}
                       <input
                         type="number"
                         step="0.01"
-                        placeholder="Monto a imputar"
+                        placeholder={row.newDebt ? 'Monto de la deuda' : 'Monto a imputar'}
                         value={row.amt}
                         onChange={(ev) => {
                           const n = [...manualAlloc];
                           n[idx] = { ...n[idx], amt: ev.target.value };
                           setManualAlloc(n);
-                          if (discountAmount && !isLineFullyImputed(n[idx].doc, ev.target.value)) {
+                          if (discountAmount && !isRowFullyImputed(n[idx])) {
                             setDiscountAmount('');
                             const sum = n.reduce((s, l) => {
                               const a = Number(l.amt);
@@ -996,6 +1053,31 @@ const PaymentForm = () => {
                   >
                     + Añadir línea
                   </button>
+                  {canCreateDebts && !isEdit ? (
+                    <>
+                      {' · '}
+                      <button
+                        type="button"
+                        disabled={!companyId}
+                        title={
+                          settlementLink
+                            ? 'Crea una deuda nueva que se agrega a la liquidación (suma a su total) y se cobra con este pago'
+                            : 'Crea una deuda nueva de la empresa y la cobra con este pago'
+                        }
+                        className="text-xs font-medium text-primary-700 hover:text-primary-800 disabled:cursor-not-allowed disabled:text-slate-400"
+                        onClick={() => setManualAlloc([...manualAlloc, { key: newManualAllocKey(), doc: '', amt: '', newDebt: { description: '', period: '' } }])}
+                      >
+                        + Nueva deuda
+                      </button>
+                    </>
+                  ) : null}
+                  {manualAlloc.some((l) => l.newDebt) ? (
+                    <p className="mt-1 text-xs text-slate-500">
+                      {settlementLink
+                        ? 'Las deudas nuevas se agregan a la liquidación (su total sube) y quedan cobradas con este pago.'
+                        : 'Las deudas nuevas se crean para la empresa y quedan cobradas con este pago. Si anula el pago, la deuda queda pendiente.'}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
 

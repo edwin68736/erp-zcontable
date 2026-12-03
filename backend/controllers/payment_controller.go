@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"miappfiber/models"
+	"miappfiber/rbac"
 	"miappfiber/services"
 
 	"github.com/gofiber/fiber/v3"
@@ -253,6 +254,21 @@ func (ctrl *PaymentController) CreateAPI(c fiber.Ctx) error {
 	}
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Datos inválidos"})
+	}
+
+	// Crear una deuda nueva dentro del pago exige además el permiso de crear deudas (el de pagos no basta).
+	for _, al := range body.Allocations {
+		if al.NewDebt == nil {
+			continue
+		}
+		uid, uerr := getUserID(c)
+		if uerr != nil {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "No autenticado"})
+		}
+		if !services.Authz().HasPermission(uid, rbac.DocumentsCreate) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "No tiene permiso para crear deudas: pida a un administrador que cree la deuda o que le asigne el permiso."})
+		}
+		break
 	}
 
 	if !hasStudioScope(c) {

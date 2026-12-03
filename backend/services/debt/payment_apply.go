@@ -451,5 +451,9 @@ func (s *Service) ensureSettlementLineForDocument(tx *gorm.DB, ts *models.TaxSet
 		SortOrder:       maxOrder + 1,
 		PeriodYM:        periodYM,
 	}
-	return tx.Create(&line).Error
+	if err := tx.Create(&line).Error; err != nil {
+		return err
+	}
+	// La línea nueva cuenta en el total de la liquidación emitida (antes quedaba con el total de cuando se emitió).
+	return s.RecomputeIssuedSettlementTotalsTx(tx, ts.ID)
 }

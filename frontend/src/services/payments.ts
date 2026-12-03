@@ -26,6 +26,15 @@ export interface PaginationMeta {
   total_pages: number;
 }
 
+/** Deuda nueva que se crea en el pago: el monto es el de la deuda; el periodo (AAAA-MM) vacío usa el de la liquidación o el mes del pago. */
+export interface NewDebtInput {
+  description: string;
+  amount: number;
+  accounting_period?: string;
+}
+
+export type PaymentAllocationInput = { document_id: number; amount: number } | { new_debt: NewDebtInput };
+
 export interface PaymentUpsertInput {
   company_id: number;
   document_id?: number;
@@ -40,7 +49,8 @@ export interface PaymentUpsertInput {
   notes?: string;
   fiscal_status?: string;
   allocation_mode?: string;
-  allocations?: { document_id: number; amount: number }[];
+  /** Una deuda existente (`document_id` + `amount`) o una deuda nueva que se crea y se cobra en este mismo pago (`new_debt`). */
+  allocations?: PaymentAllocationInput[];
   /** Solo liquidación emitida; imputación manual suele venir precargada desde la liquidación. */
   tax_settlement_id?: number;
 }

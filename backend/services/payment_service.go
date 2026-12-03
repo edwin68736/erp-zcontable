@@ -24,6 +24,9 @@ func NewPaymentService() *PaymentService {
 type PaymentAllocationInput struct {
 	DocumentID uint    `json:"document_id"`
 	Amount     float64 `json:"amount"`
+	// NewDebt: en lugar de una deuda existente, una deuda nueva que se crea en este mismo pago y se cobra con él (solo imputación
+	// manual). Su monto es el de la deuda.
+	NewDebt *NewDebtInput `json:"new_debt,omitempty"`
 }
 
 // PaymentCreateParams creación de pago con FIFO, manual o un solo documento.
@@ -159,6 +162,9 @@ func (s *PaymentService) CreateFromParams(p *PaymentCreateParams) (uint, error) 
 	}
 	p.FiscalStatus = fs
 
+	if p.Type == "on_account" && hasNewDebts(p.Allocations) {
+		return 0, errors.New("una deuda nueva solo se puede cobrar en un pago aplicado a deudas")
+	}
 	if p.Type == "on_account" {
 		p.DocumentID = nil
 		p.Allocations = nil
@@ -203,6 +209,12 @@ func (s *PaymentService) CreateFromParams(p *PaymentCreateParams) (uint, error) 
 	}
 	var lines []PaymentAllocationInput
 
+	newDebts := hasNewDebts(p.Allocations)
+	if newDebts {
+		if err := validateNewDebtLines(p.Allocations); err != nil {
+			return 0, err
+		}
+	}
 	if len(p.Allocations) > 0 {
 		lines = p.Allocations
 		mode = "manual"
@@ -264,7 +276,9 @@ func (s *PaymentService) CreateFromParams(p *PaymentCreateParams) (uint, error) 
 		return 0, errors.New("indique documento, allocation_mode=fifo o lista allocations")
 	}
 
-	if mode == "manual" || mode == "single" {
+	// Con deudas nuevas la validación completa (montos, descuento, saldos) corre dentro de la transacción, ya con esas deudas creadas:
+	// si algo falla se deshace todo, también la deuda.
+	if (mode == "manual" || mode == "single") && !newDebts {
 		var sum float64
 		for _, ln := range lines {
 			if ln.DocumentID == 0 || ln.Amount <= 0 {
@@ -281,6 +295,13 @@ func (s *PaymentService) CreateFromParams(p *PaymentCreateParams) (uint, error) 
 	var paymentID uint
 	debtSvc := debtsvc.NewService()
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if newDebts {
+			created, cerr := s.createNewDebtsTx(tx, p.CompanyID, p.TaxSettlementID, p.Date, lines)
+			if cerr != nil {
+				return cerr
+			}
+			lines = created
+		}
 		applyLines := toDebtLines(lines)
 		pid, err := debtSvc.ApplyPaymentTx(tx, debtsvc.ApplyPaymentInput{
 			CompanyID:       p.CompanyID,
