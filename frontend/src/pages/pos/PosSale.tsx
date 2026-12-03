@@ -7,7 +7,6 @@ import { productLabel, productUnitPrice } from '../../components/productPickerUt
 
 import PosPaymentSplit, { type PosPaymentRow } from '../../components/pos/PosPaymentSplit';
 
-import { isCashPosMethod } from '../../constants/posPayments';
 
 import { posSalesService, type PosCartLine } from '../../services/posSales';
 
@@ -417,12 +416,6 @@ const PosSale = () => {
       const amt = Number(String(r.amount).replace(',', '.'));
 
       if (!Number.isFinite(amt) || amt <= 0) return `Pago ${i + 1}: monto inválido`;
-
-      if (!isCashPosMethod(r.method) && !r.operationNumber.trim()) {
-
-        return `Pago ${i + 1}: indique número de operación`;
-
-      }
 
     }
 

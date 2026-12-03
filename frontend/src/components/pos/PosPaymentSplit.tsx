@@ -117,7 +117,7 @@ const PosPaymentSplit = ({ rows, saleTotal, onChange, onUploadProof }: Props) =>
               {needsExtra ? (
                 <div className="space-y-2 pt-1">
                   <div>
-                    <label className="block text-xs text-slate-500 mb-1">N.º operación / transacción</label>
+                    <label className="block text-xs text-slate-500 mb-1">N.º operación / transacción <span className="text-slate-400">(opcional)</span></label>
                     <input
                       className="w-full border rounded-lg px-2 py-1.5 text-sm bg-white"
                       placeholder="Ej. 00123456"

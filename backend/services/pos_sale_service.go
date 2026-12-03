@@ -235,11 +235,9 @@ func normalizePosPayments(in *PosSaleIssueInput, saleTotal float64) ([]models.Fi
 		if amt <= 0 {
 			return nil, "", "", fmt.Errorf("pago %d: monto inválido", i+1)
 		}
+		// El número de operación es opcional: se guarda si se indica (y va a la referencia del comprobante), pero no se exige.
 		op := strings.TrimSpace(row.OperationNumber)
-		if !isCashPaymentMethod(method) {
-			if op == "" {
-				return nil, "", "", fmt.Errorf("pago %d (%s): indique número de operación", i+1, method)
-			}
+		if !isCashPaymentMethod(method) && op != "" {
 			refs = append(refs, op)
 		}
 		sum += amt
