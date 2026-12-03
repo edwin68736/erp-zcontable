@@ -19,7 +19,7 @@ import {
 import { notify } from '../../../utils/notify';
 import { SireErrorBox } from './SireShared';
 
-import { CPE_BATCH, CPE_ZIP_PART, batchOf, chunk, countPending, failedLines, fmtCpeTotal, isPending, nextPending, progressLabel } from './sireCpeSelect';
+import { CPE_BATCH, CPE_STATE_FILTERS, CPE_ZIP_PART, batchOf, chunk, countPending, failedLines, filterLines, fmtCpeTotal, isPending, lineProgress, nextPending, progressLabel, type CpeStateFilter } from './sireCpeSelect';
 
 const POLL_MS = 3000;
 
@@ -78,6 +78,9 @@ export default function SireCpeDialog({
   const touched = useRef(false);
   const [sending, setSending] = useState(false);
   const [fileBusy, setFileBusy] = useState('');
+  // Filtros de la lista: buscan en toda la propuesta (RUC, serie, número, razón social) y por estado.
+  const [query, setQuery] = useState('');
+  const [stateFilter, setStateFilter] = useState<CpeStateFilter>('todos');
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -129,7 +132,18 @@ export default function SireCpeDialog({
     touched.current = true;
     setPicked(new Set(keys));
   };
-  const toggleAll = () => (pickedCount > 0 ? choose([]) : choose(nextPending(lines, kinds)));
+  const visible = useMemo(() => filterLines(lines, kinds, query, stateFilter), [lines, kinds, query, stateFilter]);
+  const filtering = query.trim() !== '' || stateFilter !== 'todos';
+  // De lo que se ve, lo que se puede marcar: lo que aún no está completo ni se está descargando.
+  const markable = useMemo(() => visible.filter((l) => l.status !== 'en_proceso' && lineProgress(l, kinds) !== 'completo').map(cpeLineKey), [visible, kinds]);
+  const allMarkablePicked = markable.length > 0 && markable.every((k) => picked.has(k));
+  const toggleAll = () => {
+    if (!filtering) return pickedCount > 0 ? choose([]) : choose(nextPending(lines, kinds));
+    // Con un filtro activo, la casilla de la cabecera marca o desmarca lo que se ve.
+    const next = new Set(picked);
+    markable.forEach((k) => (allMarkablePicked ? next.delete(k) : next.add(k)));
+    choose(Array.from(next));
+  };
   const toggleOne = (l: SireCpeLine) => {
     const next = new Set(picked);
     const k = cpeLineKey(l);
@@ -219,6 +233,60 @@ export default function SireCpeDialog({
           </div>
         </div>
 
+        {!loading && lines.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 px-5 pb-2">
+            <div className="relative min-w-[14rem] flex-1">
+              <i className="fas fa-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400" aria-hidden />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar por RUC, serie, número (F001-123) o razón social…"
+                aria-label="Buscar en la lista de comprobantes"
+                className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-sm outline-none focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+            <select
+              value={stateFilter}
+              onChange={(e) => setStateFilter(e.target.value as CpeStateFilter)}
+              aria-label="Filtrar por estado"
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary-500"
+            >
+              {CPE_STATE_FILTERS.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+            {filtering ? (
+              <>
+                <span className="text-xs text-slate-500" role="status">
+                  {visible.length} de {lines.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={running || markable.length === 0}
+                  onClick={() => choose(markable)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  title="Marca solo los comprobantes que se ven (los que aún no están completos); lo que estaba marcado antes se quita"
+                >
+                  Marcar los que se ven ({markable.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setStateFilter('todos');
+                  }}
+                  className="text-xs font-medium text-primary-700 hover:underline"
+                >
+                  Quitar filtros
+                </button>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+
         <div className="min-h-[8rem] flex-1 overflow-auto px-5">
           {error ? (
             <div className="mb-2">
@@ -274,7 +342,7 @@ export default function SireCpeDialog({
               <thead className="sticky top-0 bg-slate-50">
                 <tr className="text-xs text-slate-600">
                   <th className="w-8 px-3 py-2">
-                    <input type="checkbox" className="h-4 w-4 accent-blue-900" checked={pickedCount > 0} onChange={toggleAll} aria-label="Marcar los siguientes pendientes o quitar la marca" disabled={running} />
+                    <input type="checkbox" className="h-4 w-4 accent-blue-900" checked={filtering ? allMarkablePicked : pickedCount > 0} onChange={toggleAll} aria-label={filtering ? 'Marcar o quitar la marca de los que se ven' : 'Marcar los siguientes pendientes o quitar la marca'} disabled={running} />
                   </th>
                   <th className="px-2 py-2 font-semibold">RUC</th>
                   <th className="px-2 py-2 font-semibold">Tipo</th>
@@ -290,7 +358,14 @@ export default function SireCpeDialog({
                 </tr>
               </thead>
               <tbody>
-                {lines.map((l) => {
+                {visible.length === 0 ? (
+                  <tr>
+                    <td colSpan={7 + CPE_KINDS.length} className="px-3 py-8 text-center text-sm text-slate-500">
+                      Ningún comprobante coincide con lo buscado.
+                    </td>
+                  </tr>
+                ) : null}
+                {visible.map((l) => {
                   const key = cpeLineKey(l);
                   return (
                     <tr key={key} className="border-t border-slate-100">

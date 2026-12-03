@@ -104,6 +104,55 @@ export function failedLines(lines: SireCpeLine[]): { temporary: SireCpeLine[]; a
   };
 }
 
+export type CpeStateFilter = 'todos' | 'pendientes' | 'completos' | 'error' | 'sin_cpe';
+
+export const CPE_STATE_FILTERS: { value: CpeStateFilter; label: string }[] = [
+  { value: 'todos', label: 'Todos los estados' },
+  { value: 'pendientes', label: 'Pendientes' },
+  { value: 'completos', label: 'Completos' },
+  { value: 'error', label: 'Error temporal' },
+  { value: 'sin_cpe', label: 'SUNAT no los entrega' },
+];
+
+/** El texto como se escribe a mano: sin mayúsculas, con «&amp;» ya convertido en «&» (SUNAT lo entrega así en las razones sociales). */
+const plain = (v: string | undefined): string => (v ?? '').replace(/&amp;/gi, '&').toLowerCase();
+
+/**
+ * ¿Coincide el comprobante con lo escrito en el buscador? Cada palabra escrita debe aparecer en el RUC, la serie, el número
+ * (con o sin ceros a la izquierda), «serie-número» o la razón social. Así sirve «20608952757», «F001», «11041», «F001-11041»,
+ * «f001 11041» o «wils».
+ */
+export function matchesQuery(l: SireCpeLine, query: string): boolean {
+  const tokens = plain(query).split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+  const serie = plain(l.serie);
+  const numero = plain(l.numero);
+  const padded = numero.padStart(8, '0');
+  const fields = [plain(l.ruc), serie, numero, padded, `${serie}-${numero}`, `${serie}-${padded}`, plain(l.nombre)];
+  return tokens.every((t) => fields.some((f) => f.includes(t)));
+}
+
+/** Los comprobantes que cumplen el estado elegido. */
+export function matchesState(l: SireCpeLine, kinds: SireCpeKind[], state: CpeStateFilter): boolean {
+  switch (state) {
+    case 'pendientes':
+      return isPending(l, kinds);
+    case 'completos':
+      return lineProgress(l, kinds) === 'completo';
+    case 'error':
+      return l.status === 'error' && !l.has_pdf && !l.has_xml && !l.has_cdr;
+    case 'sin_cpe':
+      return l.status === 'sin_cpe' && !l.has_pdf && !l.has_xml && !l.has_cdr;
+    default:
+      return true;
+  }
+}
+
+/** La lista que se ve: busca en TODA la propuesta, no solo en lo que está a la vista. */
+export function filterLines(lines: SireCpeLine[], kinds: SireCpeKind[], query: string, state: CpeStateFilter): SireCpeLine[] {
+  return lines.filter((l) => matchesQuery(l, query) && matchesState(l, kinds, state));
+}
+
 /** «1234.5» o «1,234.50» → «1,234.50»; si no es un número se deja tal cual. */
 export function fmtCpeTotal(v: string | undefined): string {
   if (!v) return '—';

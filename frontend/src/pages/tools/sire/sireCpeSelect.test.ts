@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cpeLineKey, type SireCpeLine } from '../../../services/sire';
-import { CPE_BATCH, batchOf, chunk, countPending, failedLines, fmtCpeTotal, isPending, lineProgress, nextPending, progressLabel } from './sireCpeSelect';
+import { CPE_BATCH, batchOf, chunk, countPending, failedLines, filterLines, fmtCpeTotal, isPending, lineProgress, matchesQuery, nextPending, progressLabel } from './sireCpeSelect';
 
 const line = (n: number, over: Partial<SireCpeLine> = {}): SireCpeLine => ({
   ruc: '20100000001',
@@ -89,6 +89,41 @@ describe('descarga de CPE por tandas', () => {
     // Un error temporal sigue siendo pendiente (entra en «Siguientes pendientes»); lo que SUNAT no entrega, no.
     expect(isPending(lines[0], [...ALL])).toBe(true);
     expect(isPending(lines[1], [...ALL])).toBe(false);
+  });
+
+  it('busca por RUC, serie, número, serie-número o razón social, en toda la lista', () => {
+    const a = { ...line(1), ruc: '20608952757', serie: 'F001', numero: '11041', nombre: 'DISTRIBUIDORA J &amp; M WILS E.I.R.L.' };
+    const b = { ...line(2), ruc: '20100047218', serie: 'FN01', numero: '46064975', nombre: 'BANCO DE CREDITO DEL PERU' };
+    const all = [a, b];
+    const hit = (q: string) => filterLines(all, ['pdf'], q, 'todos').map((l) => l.serie);
+    expect(hit('')).toEqual(['F001', 'FN01']);
+    expect(hit('20608952757')).toEqual(['F001']); // RUC
+    expect(hit('2060895')).toEqual(['F001']); // parte del RUC
+    expect(hit('fn01')).toEqual(['FN01']); // serie, sin importar mayúsculas
+    expect(hit('11041')).toEqual(['F001']); // número
+    expect(hit('00011041')).toEqual(['F001']); // número con ceros
+    expect(hit('F001-11041')).toEqual(['F001']); // serie-número
+    expect(hit('f001 11041')).toEqual(['F001']); // serie y número separados
+    expect(hit('F001-99999')).toEqual([]);
+    expect(hit('wils &')).toEqual(['F001']); // razón social, con el «&amp;» ya convertido
+    expect(hit('credito')).toEqual(['FN01']);
+    expect(matchesQuery(a, '   ')).toBe(true);
+  });
+
+  it('filtra por estado y por texto a la vez', () => {
+    const lines = [
+      { ...line(1), ruc: '20111111111', status: 'listo' as const, has_pdf: true, has_xml: true, has_cdr: true },
+      { ...line(2), ruc: '20111111111', status: 'error' as const },
+      { ...line(3), ruc: '20222222222', status: 'sin_cpe' as const },
+      { ...line(4), ruc: '20111111111' },
+    ];
+    const n = (state: Parameters<typeof filterLines>[3], q = '') => filterLines(lines, [...ALL], q, state).map((l) => l.numero);
+    expect(n('completos')).toEqual([lines[0].numero]);
+    expect(n('error')).toEqual([lines[1].numero]);
+    expect(n('sin_cpe')).toEqual([lines[2].numero]);
+    expect(n('pendientes')).toEqual([lines[1].numero, lines[3].numero]);
+    expect(n('pendientes', '20111111111')).toEqual([lines[1].numero, lines[3].numero]);
+    expect(n('sin_cpe', '20111111111')).toEqual([]);
   });
 
   it('parte una lista en tandas', () => {
