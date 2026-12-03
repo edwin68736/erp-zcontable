@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { resolveBackendUrl } from '../../api/client';
 import {
+  PDF_REPORT_MAX_BYTES,
   PDF_REPORT_MODULES,
   PDF_REPORT_TERMINAL_STATUSES,
   formatDateOnly,
+  isPdfFile,
   pdfReportDisplayStatus,
   todayDateStr,
 } from '../../components/activity/pdfReportConfig';
@@ -34,12 +36,8 @@ type PdfReportDetailPageProps = {
   slug: PdfReportSlug;
 };
 
-const MAX_BYTES = 10 * 1024 * 1024;
-
-
-function isPdf(file: File): boolean {
-  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-}
+const MAX_BYTES = PDF_REPORT_MAX_BYTES;
+const isPdf = isPdfFile;
 
 /**
  * Detalle de un módulo de informe en PDF (Informe detracciones / Siscont balances) para una empresa y

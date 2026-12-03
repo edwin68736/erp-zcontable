@@ -53,6 +53,30 @@ export function pdfReportDisplayStatus(opts: { status: string; suspendida?: bool
   return pdt601DisplayStatus(opts);
 }
 
+/** Tamaño máximo del PDF (el mismo que valida el servidor). */
+export const PDF_REPORT_MAX_BYTES = 10 * 1024 * 1024;
+
+export function isPdfFile(file: { type: string; name: string }): boolean {
+  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+}
+
+/**
+ * Qué puede hacer el usuario desde la fila de la lista (mismas reglas que la pantalla de detalle):
+ * cargar el PDF si hay permiso y la entrega no está cerrada (aprobada, suspendida o «No corresponde»); revisar (aprobar u observar)
+ * solo el supervisor, con permiso, cuando la entrega está «Por revisar».
+ */
+export function pdfReportRowCapabilities(
+  row: { status: string; suspendida?: boolean; declaration_id?: number },
+  workspace: 'supervisor' | 'assistant',
+  perms: { upload: boolean; approve: boolean; observe: boolean },
+): { canSubmit: boolean; canReview: boolean } {
+  const closed = PDF_REPORT_TERMINAL_STATUSES.has(row.status) || !!row.suspendida || row.status === 'no_corresponde';
+  return {
+    canSubmit: perms.upload && !closed,
+    canReview: workspace === 'supervisor' && (perms.approve || perms.observe) && !closed && row.status === 'por_revisar' && !!row.declaration_id,
+  };
+}
+
 /** AAAA-MM-DD → DD/MM/AAAA ('—' si no hay). */
 export function formatDateOnly(value?: string | null): string {
   if (!value) return '—';

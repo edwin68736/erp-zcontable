@@ -8,6 +8,10 @@ import ActivityOwnerFilters from '../../components/activity/ActivityOwnerFilters
 import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction';
 import NotApplicableAction from '../../components/activity/NotApplicableAction';
 import LockedRowAction from '../../components/activity/LockedRowAction';
+import PdfReportRowActions from '../../components/activity/PdfReportRowActions';
+import FilePreviewModal from '../../components/FilePreviewModal';
+import { resolveBackendUrl } from '../../api/client';
+import { downloadRemoteFile } from '../../utils/downloadFile';
 import NotApplicableCarryOver from '../../components/activity/NotApplicableCarryOver';
 import {
   PDF_REPORT_MODULES,
@@ -49,7 +53,7 @@ const TH = 'px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500 w
 const TD = 'px-4 py-3 text-sm text-slate-700 border-t border-slate-100';
 const FIELD =
   'w-full px-3 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-primary-500';
-const COL_COUNT = 11;
+const COL_COUNT = 12;
 
 /**
  * Listado de un módulo de informe en PDF (Informe detracciones / Siscont balances): empresas del
@@ -80,6 +84,7 @@ const PdfReportListPage = ({ workspace, slug }: PdfReportListPageProps) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [exportingExcel, setExportingExcel] = useState(false);
+  const [preview, setPreview] = useState<{ url: string; fileName: string } | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -241,6 +246,7 @@ const PdfReportListPage = ({ workspace, slug }: PdfReportListPageProps) => {
                 <th className={TH}>Asistente</th>
                 <th className={TH}>Estado</th>
                 <th className={TH} />
+                <th className={TH}>{workspace === 'supervisor' ? 'Carga / revisión' : 'Cargar PDF'}</th>
                 <th className={TH}>Fecha límite</th>
                 <th className={TH}>Fecha de cumplimiento</th>
                 <th className={TH}>Archivo</th>
@@ -340,10 +346,25 @@ const PdfReportListPage = ({ workspace, slug }: PdfReportListPageProps) => {
                           ) : null}
                         </div>
                       </td>
+                      <td className={TD}>
+                        <PdfReportRowActions slug={slug} row={row} periodYm={periodYm} workspace={workspace} onChanged={() => void load()} />
+                      </td>
                       <td className={`${TD} whitespace-nowrap`}>{formatDateOnly(row.due_date)}</td>
                       <td className={`${TD} whitespace-nowrap`}>{row.suspendida ? '—' : formatDateOnly(row.fecha_entrega)}</td>
                       <td className={`${TD} max-w-[14rem]`} title={row.file_name || ''}>
-                        <span className="block truncate">{row.file_name || '—'}</span>
+                        {row.file_name && row.file_url ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreview({ url: resolveBackendUrl(row.file_url as string), fileName: row.file_name as string })}
+                            className="block max-w-full truncate text-left text-primary-700 hover:underline"
+                            title={`Ver ${row.file_name}`}
+                          >
+                            <i className="fas fa-file-pdf mr-1.5 text-red-500" aria-hidden />
+                            {row.file_name}
+                          </button>
+                        ) : (
+                          <span className="block truncate">{row.file_name || '—'}</span>
+                        )}
                       </td>
                       <td className={`${TD} max-w-[16rem]`} title={row.observacion || ''}>
                         <span className="block truncate">{row.observacion || ''}</span>
@@ -367,6 +388,16 @@ const PdfReportListPage = ({ workspace, slug }: PdfReportListPageProps) => {
           setPage(1);
         }}
       />
+
+      {preview ? (
+        <FilePreviewModal
+          open
+          url={preview.url}
+          title={preview.fileName}
+          onClose={() => setPreview(null)}
+          onDownload={() => void downloadRemoteFile(preview.url, preview.fileName)}
+        />
+      ) : null}
 
       <NotApplicableCarryOver
         key={slug}
