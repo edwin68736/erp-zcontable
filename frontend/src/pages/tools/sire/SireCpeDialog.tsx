@@ -78,6 +78,7 @@ export default function SireCpeDialog({
   const touched = useRef(false);
   const [sending, setSending] = useState(false);
   const [fileBusy, setFileBusy] = useState('');
+  const [cancelling, setCancelling] = useState(false);
   // Filtros de la lista: buscan en toda la propuesta (RUC, serie, número, razón social) y por estado.
   const [query, setQuery] = useState('');
   const [stateFilter, setStateFilter] = useState<CpeStateFilter>('todos');
@@ -184,18 +185,49 @@ export default function SireCpeDialog({
     }
   };
 
-  const doneIds = useMemo(() => lines.filter((l) => l.id && (l.has_pdf || l.has_xml || l.has_cdr)).map((l) => l.id as number), [lines]);
-  const saveZip = async () => {
-    setFileBusy('zip');
+  // Cancela la descarga en curso: lo ya bajado se conserva y lo que no llegó a bajar vuelve a quedar pendiente.
+  const cancel = async () => {
+    const ok = await notify.confirm({
+      icon: 'warning',
+      title: '¿Cancelar la descarga?',
+      message: 'Se detiene en cuanto SUNAT termine de entregar el archivo que está pidiendo. Lo que ya se bajó se conserva y el resto queda pendiente.',
+      confirmLabel: 'Cancelar descarga',
+      cancelLabel: 'Seguir descargando',
+    });
+    if (!ok) return;
+    setCancelling(true);
+    try {
+      await sireCpeService.cancel(companyId);
+      touched.current = false;
+      await load(true);
+    } catch (e) {
+      setCancelling(false);
+      setError(e as SireApiError);
+    }
+  };
+  useEffect(() => {
+    if (!running) setCancelling(false);
+  }, [running]);
+
+  // El ZIP y los archivos sueltos se arman con lo que se ve: con un filtro activo, solo esos comprobantes.
+  const zipSource = filtering ? visible : lines;
+  const hasAnyFile = (l: SireCpeLine) => l.has_pdf || l.has_xml || l.has_cdr;
+  const doneIds = useMemo(() => zipSource.filter((l) => l.id && hasAnyFile(l)).map((l) => l.id as number), [zipSource]);
+  const countOf = (k: SireCpeKind) => zipSource.filter((l) => l.id && HAS[k](l)).length;
+  /** ZIP con los formatos marcados o, si se indica `only`, solo con ese formato (PDF, XML o CDR). */
+  const saveZip = async (only?: SireCpeKind) => {
+    setFileBusy(only ? `zip:${only}` : 'zip');
     try {
       // Con muchos comprobantes se baja por partes: un ZIP cada CPE_ZIP_PART. Los que no se pudieron bajar van en el resumen.csv
       // de la última parte, para ver qué falta y por qué.
-      const parts = chunk(doneIds, CPE_ZIP_PART);
-      const notDone = lines.filter((l) => l.id && !doneIds.includes(l.id)).map((l) => l.id as number);
-      if (parts.length > 0) parts[parts.length - 1] = [...parts[parts.length - 1], ...notDone];
+      const withFile = zipSource.filter((l) => l.id && (only ? HAS[only](l) : hasAnyFile(l))).map((l) => l.id as number);
+      const parts = chunk(withFile, CPE_ZIP_PART);
+      const rest = zipSource.filter((l) => l.id && !withFile.includes(l.id as number)).map((l) => l.id as number);
+      if (parts.length > 0) parts[parts.length - 1] = [...parts[parts.length - 1], ...rest];
       for (let i = 0; i < parts.length; i++) {
         const suffix = parts.length > 1 ? `-parte${i + 1}de${parts.length}` : '';
-        saveBlobAs(await sireCpeService.zipBlob(companyId, parts[i], kinds), `${ruc}-${download.period}-comprobantes${suffix}.zip`);
+        const what = only ? only.toUpperCase() : 'comprobantes';
+        saveBlobAs(await sireCpeService.zipBlob(companyId, parts[i], only ? [only] : kinds), `${ruc}-${download.period}-${what}${suffix}.zip`);
       }
     } catch (e) {
       setError(e as SireApiError);
@@ -351,8 +383,19 @@ export default function SireCpeDialog({
                   <th className="px-2 py-2 text-right font-semibold">Total</th>
                   <th className="px-2 py-2 font-semibold">Descargado</th>
                   {CPE_KINDS.map((k) => (
-                    <th key={k.value} className="w-14 px-2 py-2 text-center font-semibold">
-                      {k.label}
+                    <th key={k.value} className="w-16 px-2 py-2 text-center font-semibold">
+                      <div>{k.label}</div>
+                      <button
+                        type="button"
+                        onClick={() => void saveZip(k.value)}
+                        disabled={running || countOf(k.value) === 0 || fileBusy !== ''}
+                        title={`Bajar un ZIP solo con los ${k.label} de ${filtering ? 'lo que se ve' : 'todo lo descargado'} (${countOf(k.value)})`}
+                        aria-label={`Bajar un ZIP solo con los ${k.label}`}
+                        className="mt-0.5 inline-flex items-center gap-1 rounded px-1 text-2xs font-medium text-primary-700 hover:bg-primary-50 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
+                      >
+                        <i className={`fas ${fileBusy === `zip:${k.value}` ? 'fa-spinner fa-spin' : 'fa-file-zipper'}`} aria-hidden />
+                        {countOf(k.value)}
+                      </button>
                     </th>
                   ))}
                 </tr>
@@ -409,11 +452,11 @@ export default function SireCpeDialog({
                                 type="button"
                                 onClick={() => void saveFile(l, k.value)}
                                 disabled={fileBusy === `${l.id}:${k.value}`}
-                                title={`Bajar ${k.label}`}
+                                title={`Bajar solo el ${k.label} de ${cpeNumber(l)}`}
                                 aria-label={`Bajar ${k.label} de ${cpeNumber(l)}`}
-                                className="text-green-600 hover:text-green-800"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full text-green-600 hover:bg-green-50 hover:text-green-800"
                               >
-                                <i className={`fas ${fileBusy === `${l.id}:${k.value}` ? 'fa-spinner fa-spin' : 'fa-circle-check'}`} aria-hidden />
+                                <i className={`fas ${fileBusy === `${l.id}:${k.value}` ? 'fa-spinner fa-spin' : 'fa-download'}`} aria-hidden />
                               </button>
                             ) : st === 'running' ? (
                               <i className="fas fa-spinner fa-spin text-amber-500" title="Descargando…" aria-label="Descargando" />
@@ -447,9 +490,21 @@ export default function SireCpeDialog({
             <i className={`fas ${sending || running ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-down'} mr-1.5`} aria-hidden />
             {running ? 'Descargando…' : pickedCount > CPE_BATCH ? `Iniciar descarga (${CPE_BATCH} de ${pickedCount})` : `Iniciar descarga${pickedCount > 0 ? ` (${pickedCount})` : ''}`}
           </Button>
-          <Button variant="secondary" disabled={doneIds.length === 0 || running || fileBusy === 'zip' || kinds.length === 0} onClick={() => void saveZip()} title={`Un ZIP con los formatos marcados de todo lo ya descargado (por partes de ${CPE_ZIP_PART} si son muchos)`}>
+          {running ? (
+            <Button variant="secondary" disabled={cancelling} onClick={() => void cancel()} className="!border-red-300 !text-red-700 hover:!bg-red-50" title="Detiene la descarga; lo ya bajado se conserva">
+              <i className={`fas ${cancelling ? 'fa-spinner fa-spin' : 'fa-ban'} mr-1.5`} aria-hidden />
+              {cancelling ? 'Cancelando…' : 'Cancelar descarga'}
+            </Button>
+          ) : null}
+          <Button
+            variant="secondary"
+            disabled={doneIds.length === 0 || running || fileBusy !== '' || kinds.length === 0}
+            onClick={() => void saveZip()}
+            title={`Un ZIP con los formatos marcados de ${filtering ? 'lo que se ve' : 'todo lo ya descargado'} (por partes de ${CPE_ZIP_PART} si son muchos)`}
+          >
             <i className={`fas ${fileBusy === 'zip' ? 'fa-spinner fa-spin' : 'fa-file-zipper'} mr-1.5`} aria-hidden />
-            Bajar ZIP
+            Bajar ZIP{kinds.length < CPE_KINDS.length ? ` (solo ${kinds.map((k) => k.toUpperCase()).join(' + ')})` : ''}
+            {filtering ? ' de lo que se ve' : ''}
           </Button>
           <Button variant="secondary" onClick={onClose}>
             <i className="fas fa-times mr-1.5" aria-hidden />

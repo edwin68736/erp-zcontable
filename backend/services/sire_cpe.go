@@ -71,6 +71,55 @@ var (
 // cpeActive empresas con una tanda corriendo ahora (para no dar por interrumpida una cola que sigue avanzando).
 var cpeActive sync.Map
 
+// cpeCancel empresas cuya descarga se pidió cancelar: la tanda lo ve entre un archivo y otro y se detiene.
+var cpeCancel sync.Map
+
+// Cancel detiene la descarga en curso de la empresa y devuelve cuántos comprobantes estaban en proceso. Si hay una tanda corriendo,
+// ella misma limpia al verlo (termina la consulta que tenga en el aire, unos segundos); si no la hay (quedó huérfana), se limpia aquí.
+func (s *SireCpeService) Cancel(companyID uint) int {
+	var n int64
+	database.DB.Model(&models.SireCpeFile{}).Where("company_id = ? AND status = ?", companyID, models.SireCpeProcessing).Count(&n)
+	if n == 0 {
+		return 0
+	}
+	if _, busy := cpeActive.Load(companyID); busy {
+		cpeCancel.Store(companyID, true)
+		return int(n)
+	}
+	s.cleanupCancelled(companyID)
+	return int(n)
+}
+
+// cleanupCancelled deja la empresa sin comprobantes «en proceso»: los que no bajaron ningún archivo se quitan (vuelven a «pendiente»)
+// y los que ya tenían algo quedan como listos con el aviso de lo que falta.
+func (s *SireCpeService) cleanupCancelled(companyID uint) {
+	database.DB.Where("company_id = ? AND status = ? AND has_pdf = ? AND has_xml = ? AND has_cdr = ?", companyID, models.SireCpeProcessing, false, false, false).
+		Delete(&models.SireCpeFile{})
+	database.DB.Model(&models.SireCpeFile{}).Where("company_id = ? AND status = ?", companyID, models.SireCpeProcessing).
+		Updates(map[string]any{"status": models.SireCpeReady, "error_message": "Faltan archivos: la descarga se canceló.", "finished_at": time.Now()})
+}
+
+func cpeCancelled(companyID uint) bool {
+	_, c := cpeCancel.Load(companyID)
+	return c
+}
+
+// cpeSleep espera d, pero se despierta antes si se cancela la descarga (devuelve false en ese caso).
+func cpeSleep(companyID uint, d time.Duration) bool {
+	for left := d; left > 0; {
+		step := time.Second
+		if left < step {
+			step = left
+		}
+		time.Sleep(step)
+		left -= step
+		if cpeCancelled(companyID) {
+			return false
+		}
+	}
+	return !cpeCancelled(companyID)
+}
+
 // CpeRef identifica un comprobante.
 type CpeRef struct {
 	Ruc    string `json:"ruc"` // RUC del emisor
@@ -510,7 +559,14 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 	mu.Lock()
 	defer mu.Unlock()
 	cpeActive.Store(companyID, true)
-	defer cpeActive.Delete(companyID)
+	cpeCancel.Delete(companyID)
+	defer func() {
+		if cpeCancelled(companyID) { // se pidió cancelar: lo pendiente se limpia antes de soltar la empresa
+			s.cleanupCancelled(companyID)
+		}
+		cpeCancel.Delete(companyID)
+		cpeActive.Delete(companyID)
+	}()
 
 	ruc, err := s.InScope(companyID, allowed)
 	if err != nil {
@@ -570,13 +626,18 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 				return // no queda nada pendiente
 			}
 			pass++
-			time.Sleep(cpePassPause)
+			if !cpeSleep(companyID, cpePassPause) {
+				return
+			}
 			closeSess() // la nueva vuelta entra con una sesión nueva
 			for id := range again {
 				delete(skip, id)
 			}
 			again = map[uint]bool{}
 			continue
+		}
+		if cpeCancelled(companyID) {
+			return
 		}
 		if sess == nil || served >= cpeReopenEvery {
 			if !open() {
@@ -618,7 +679,7 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 						res = cpeFileResult{outcome: cpeTransient, msg: "SUNAT rechazó la sesión de consulta (no autorizado)."}
 					}
 				}
-				if res.outcome != cpeTransient || lowEffort || attempt >= len(cpeRetryWaits) {
+				if res.outcome != cpeTransient || lowEffort || attempt >= len(cpeRetryWaits) || cpeCancelled(companyID) {
 					return res
 				}
 				time.Sleep(cpeRetryWaits[attempt])
@@ -626,11 +687,16 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 		}
 
 		files := map[string][]byte{}
+		cancelled := false
 		var absentMsg, transMsg string
 		transient := false
 		for _, kind := range kinds {
 			if _, got := files[kind]; got { // el CDR ya llegó dentro del ZIP del XML
 				continue
+			}
+			if cpeCancelled(companyID) {
+				cancelled = true
+				break
 			}
 			res := fetch(kind)
 			if aborted {
@@ -654,6 +720,17 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 				transMsg = res.msg
 			}
 			time.Sleep(cpePauseBetween)
+		}
+		if cancelled || cpeCancelled(companyID) { // se canceló: se guarda lo que ya llegó de este comprobante y se sale
+			if len(files) > 0 {
+				keep := map[string]any{}
+				for kind, data := range files {
+					keep[kind] = data
+					keep["has_"+kind] = true
+				}
+				database.DB.Model(&models.SireCpeFile{}).Where("id = ?", row.ID).Updates(keep)
+			}
+			return
 		}
 		served++
 		switch {
@@ -723,7 +800,9 @@ func (s *SireCpeService) run(companyID uint, allowed []uint, userID uint) {
 				failAll("SUNAT no está respondiendo bien en este momento. Vuelva a intentarlo en unos minutos.")
 				return
 			}
-			time.Sleep(cpeBreakerPause)
+			if !cpeSleep(companyID, cpeBreakerPause) {
+				return
+			}
 			if !open() {
 				return
 			}

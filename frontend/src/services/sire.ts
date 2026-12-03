@@ -303,6 +303,16 @@ export const sireCpeService = {
     }
   },
 
+  /** Detiene la descarga en curso de la empresa: lo ya bajado se conserva y el resto vuelve a quedar pendiente. */
+  async cancel(companyId: number): Promise<number> {
+    try {
+      const res = await client.post<{ data: { cancelled: number } }>(`${base(companyId)}/cpe/cancel`, undefined, SHORT);
+      return res.data.data.cancelled;
+    } catch (err) {
+      throw toError(err, 'No se pudo cancelar la descarga.');
+    }
+  },
+
   /** ZIP con los archivos de los comprobantes indicados (o todos los listos si no se indica ninguno). */
   async zipBlob(companyId: number, ids: number[] = [], kinds: SireCpeKind[] = []): Promise<Blob> {
     try {

@@ -132,6 +132,17 @@ func (ctrl *SireCpeController) StartAPI(c fiber.Ctx) error {
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"data": res})
 }
 
+// CancelAPI POST /tools/sire/:companyId/cpe/cancel — detiene la descarga en curso de la empresa. Lo que ya se bajó se conserva; los
+// comprobantes que no llegaron a bajar nada vuelven a quedar como pendientes.
+func (ctrl *SireCpeController) CancelAPI(c fiber.Ctx) error {
+	id, _, _, resp := ctrl.scoped(c)
+	if id == 0 {
+		return resp
+	}
+	n := ctrl.svc.Cancel(id)
+	return c.JSON(fiber.Map{"data": fiber.Map{"cancelled": n}})
+}
+
 func cpeID(c fiber.Ctx) (uint, bool) {
 	n, err := strconv.ParseUint(c.Params("cpeId"), 10, 64)
 	return uint(n), err == nil && n > 0

@@ -43,6 +43,7 @@ export default function SireCpePanel({
         async () => {
           const rows = (await sireCpeService.list(companyId)).filter((i) => ids.has(i.id));
           if (rows.some((i) => i.status === 'en_proceso')) return { status: 'running' };
+          if (rows.length === 0) return { status: 'done', summary: 'Descarga cancelada' }; // al cancelar, los que no bajaron nada se quitan
           const ok = rows.filter((i) => i.status === 'listo').length;
           const temp = rows.filter((i) => i.status === 'error');
           const absent = rows.filter((i) => i.status === 'sin_cpe').length;

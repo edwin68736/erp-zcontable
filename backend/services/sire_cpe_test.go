@@ -644,3 +644,65 @@ func TestCpe_SunatCaidoParaTodosTerminaComoErrorTemporal(t *testing.T) {
 		}
 	}
 }
+
+// Cancelar detiene la descarga: lo que ya llegó se conserva y los comprobantes sin nada vuelven a «pendiente» (se quitan).
+func TestCpe_CancelarConservaLoBajadoYLiberaLoDemas(t *testing.T) {
+	var svc *SireCpeService
+	var cid uint
+	first := true
+	sess := &fakeCpeConsulta{respond: func(p string) (int, []byte) {
+		if first {
+			first = false
+			svc.Cancel(cid) // el usuario pulsa «Cancelar» mientras baja el primer archivo
+		}
+		return 200, cpeZipJSON(t, "a.bin", "contenido")
+	}}
+	svc, cid = cpeSetup(t, sess)
+	var refs []CpeRef
+	for i := 1; i <= 5; i++ {
+		refs = append(refs, CpeRef{Ruc: "20604778191", Tipo: "01", Serie: "E001", Numero: strconv.Itoa(i)})
+	}
+	if _, err := svc.Start(cid, nil, 1, refs, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows := cpeWait(t, cid)
+	if len(rows) != 1 {
+		t.Fatalf("los que no bajaron nada debían quitarse; quedaron %d", len(rows))
+	}
+	r := rows[0]
+	if r.Status != models.SireCpeReady || !r.HasPDF || !strings.Contains(r.ErrorMessage, "canceló") {
+		t.Fatalf("el primero debía conservar lo bajado: %+v", r)
+	}
+	if n := len(sess.calls); n > 3 {
+		t.Errorf("tras cancelar no debía seguir consultando a SUNAT: %d consultas", n)
+	}
+	// Otra descarga después de cancelar funciona normal.
+	first = false
+	if _, err := svc.Start(cid, nil, 1, refs[1:2], nil); err != nil {
+		t.Fatal(err)
+	}
+	rows = cpeWait(t, cid)
+	if len(rows) != 2 || rows[1].Status != models.SireCpeReady || !rows[1].HasXML {
+		t.Fatalf("después de cancelar debía poder volver a descargar: %+v", rows)
+	}
+}
+
+// Una descarga huérfana (sin tanda corriendo, p. ej. tras un reinicio) también se puede cancelar.
+func TestCpe_CancelarUnaColaHuerfana(t *testing.T) {
+	svc, cid := cpeSetup(t, &fakeCpeConsulta{})
+	row := models.SireCpeFile{CompanyID: cid, Ruc: "20604778191", Tipo: "01", Serie: "E001", Numero: "1", Lado: "receptor", Status: models.SireCpeProcessing}
+	if err := database.DB.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n := svc.Cancel(cid); n != 1 {
+		t.Fatalf("debía cancelar 1: %d", n)
+	}
+	var left int64
+	database.DB.Model(&models.SireCpeFile{}).Where("company_id = ?", cid).Count(&left)
+	if left != 0 {
+		t.Fatalf("debía quedar vacío: %d", left)
+	}
+	if n := svc.Cancel(cid); n != 0 {
+		t.Errorf("sin nada en proceso no hay qué cancelar: %d", n)
+	}
+}

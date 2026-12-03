@@ -416,6 +416,7 @@ func Setup(app *fiber.App) {
 	// Comprobantes electrónicos (PDF, XML, CDR) que SUNAT entrega por la consulta de comprobantes de SOL.
 	sire.Get("/:companyId/cpe", sireCpeCtrl.ListAPI)
 	sire.Post("/:companyId/cpe", sireCpeCtrl.StartAPI)
+	sire.Post("/:companyId/cpe/cancel", sireCpeCtrl.CancelAPI)
 	sire.Get("/:companyId/cpe/zip", sireCpeCtrl.ZipAPI)
 	sire.Get("/:companyId/cpe/propuesta", sireCpeCtrl.PropuestaAPI)
 	sire.Get("/:companyId/cpe/:cpeId/file", sireCpeCtrl.FileAPI)
