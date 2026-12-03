@@ -19,7 +19,7 @@ import {
 import { notify } from '../../../utils/notify';
 import { SireErrorBox } from './SireShared';
 
-import { CPE_BATCH, CPE_STATE_FILTERS, CPE_ZIP_PART, batchOf, chunk, countPending, failedLines, filterLines, fmtCpeTotal, isPending, lineProgress, nextPending, progressLabel, type CpeStateFilter } from './sireCpeSelect';
+import { CPE_BATCH, CPE_STATE_FILTERS, CPE_ZIP_PART, batchOf, chunk, countPending, failedLines, filterLines, cpeName, fmtCpeTotal, isPending, lineProgress, nextPending, progressLabel, type CpeStateFilter } from './sireCpeSelect';
 
 const POLL_MS = 3000;
 
@@ -374,7 +374,7 @@ export default function SireCpeDialog({
                       </td>
                       <td className="px-2 py-1.5 text-slate-700">
                         {l.ruc}
-                        {l.nombre ? <div className="max-w-[14rem] truncate text-xs text-slate-400">{l.nombre}</div> : null}
+                        {l.nombre ? <div className="max-w-[14rem] truncate text-xs text-slate-400">{cpeName(l.nombre)}</div> : null}
                       </td>
                       <td className="px-2 py-1.5 text-slate-600" title={cpeTipoLabel(l.tipo)}>
                         {Number(l.tipo)}

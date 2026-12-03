@@ -114,8 +114,12 @@ export const CPE_STATE_FILTERS: { value: CpeStateFilter; label: string }[] = [
   { value: 'sin_cpe', label: 'SUNAT no los entrega' },
 ];
 
-/** El texto como se escribe a mano: sin mayúsculas, con «&amp;» ya convertido en «&» (SUNAT lo entrega así en las razones sociales). */
-const plain = (v: string | undefined): string => (v ?? '').replace(/&amp;/gi, '&').toLowerCase();
+/** La razón social tal como la entrega SUNAT trae a veces el texto escapado («J &amp; M WILS»): se muestra con el carácter de verdad. */
+export const cpeName = (v: string | undefined): string =>
+  (v ?? '').replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#0?39;/g, "'").replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
+
+/** El texto como se escribe a mano: sin mayúsculas y sin escapes. */
+const plain = (v: string | undefined): string => cpeName(v).toLowerCase();
 
 /**
  * ¿Coincide el comprobante con lo escrito en el buscador? Cada palabra escrita debe aparecer en el RUC, la serie, el número

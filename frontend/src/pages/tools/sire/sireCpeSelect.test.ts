@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cpeLineKey, type SireCpeLine } from '../../../services/sire';
-import { CPE_BATCH, batchOf, chunk, countPending, failedLines, filterLines, fmtCpeTotal, isPending, lineProgress, matchesQuery, nextPending, progressLabel } from './sireCpeSelect';
+import { CPE_BATCH, batchOf, cpeName, chunk, countPending, failedLines, filterLines, fmtCpeTotal, isPending, lineProgress, matchesQuery, nextPending, progressLabel } from './sireCpeSelect';
 
 const line = (n: number, over: Partial<SireCpeLine> = {}): SireCpeLine => ({
   ruc: '20100000001',
@@ -108,6 +108,7 @@ describe('descarga de CPE por tandas', () => {
     expect(hit('wils &')).toEqual(['F001']); // razón social, con el «&amp;» ya convertido
     expect(hit('credito')).toEqual(['FN01']);
     expect(matchesQuery(a, '   ')).toBe(true);
+    expect(cpeName('DISTRIBUIDORA J &amp; M WILS')).toBe('DISTRIBUIDORA J & M WILS');
   });
 
   it('filtra por estado y por texto a la vez', () => {
