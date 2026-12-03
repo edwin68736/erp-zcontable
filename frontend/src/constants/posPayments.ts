@@ -1,3 +1,9 @@
+/** ¿El código de tipo de comprobante es el de una nota de venta ('00' o 'NV')? Esas no discriminan IGV: sus precios ya lo incluyen. */
+export function isSaleNoteCode(code?: string | null): boolean {
+  const c = (code ?? '').trim().toUpperCase();
+  return c === '00' || c === 'NV';
+}
+
 export const POS_PAYMENT_METHODS = [
   { value: 'efectivo', label: 'Efectivo' },
   { value: 'transferencia', label: 'Transferencia' },

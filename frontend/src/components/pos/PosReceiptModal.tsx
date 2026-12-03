@@ -13,6 +13,7 @@ import {
   type ReceiptPdfFormat,
 } from '../../pdf/fiscalReceiptPdf';
 import { formatAmount } from '../../utils/format';
+import { isSaleNoteCode } from '../../constants/posPayments';
 import { notify } from '../../utils/notify';
 
 type PreviewTab = 'summary' | 'a4' | 'a5' | 'ticket';
@@ -292,20 +293,25 @@ const PosReceiptModal = ({ open, receipt, firm, onClose, variant = 'history' }: 
                 </table>
               </div>
               <div className="flex justify-end text-sm space-y-1 flex-col items-end">
-                <div className="flex justify-between w-44 gap-4">
-                  <span className="text-slate-500">Subtotal</span>
-                  <span className="tabular-nums">S/ {formatAmount(Number(receipt.subtotal ?? 0))}</span>
-                </div>
+                {/* La nota de venta no discrimina IGV (sus precios ya lo incluyen): sin subtotal ni IGV. */}
+                {!isSaleNoteCode(receipt.document_type_id) ? (
+                  <div className="flex justify-between w-44 gap-4">
+                    <span className="text-slate-500">Subtotal</span>
+                    <span className="tabular-nums">S/ {formatAmount(Number(receipt.subtotal ?? 0))}</span>
+                  </div>
+                ) : null}
                 {(receipt.total_discount ?? 0) > 0.005 ? (
                   <div className="flex justify-between w-44 gap-4">
                     <span className="text-slate-500">Descuento</span>
                     <span className="tabular-nums text-amber-800">− S/ {formatAmount(Number(receipt.total_discount))}</span>
                   </div>
                 ) : null}
-                <div className="flex justify-between w-44 gap-4">
-                  <span className="text-slate-500">IGV</span>
-                  <span className="tabular-nums">S/ {formatAmount(Number(receipt.tax_amount ?? 0))}</span>
-                </div>
+                {!isSaleNoteCode(receipt.document_type_id) ? (
+                  <div className="flex justify-between w-44 gap-4">
+                    <span className="text-slate-500">IGV</span>
+                    <span className="tabular-nums">S/ {formatAmount(Number(receipt.tax_amount ?? 0))}</span>
+                  </div>
+                ) : null}
                 <div className="flex justify-between w-44 gap-4 font-bold text-primary-800">
                   <span>Total</span>
                   <span className="tabular-nums">S/ {formatAmount(Number(receipt.total))}</span>

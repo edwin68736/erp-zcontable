@@ -939,21 +939,26 @@ const PosSale = () => {
 
           <section className="rounded-xl border border-primary-200 bg-primary-50/40 p-4 space-y-2">
 
-            <div className="flex justify-between text-sm">
+            {/* La nota de venta no discrimina IGV: los precios ya lo incluyen, así que solo se muestra el total. */}
+            {kind !== 'sale_note' ? (
+              <>
+                <div className="flex justify-between text-sm">
 
-              <span>Subtotal</span>
+                  <span>Subtotal</span>
 
-              <span className="tabular-nums">S/ {formatAmount(totals.subtotal)}</span>
+                  <span className="tabular-nums">S/ {formatAmount(totals.subtotal)}</span>
 
-            </div>
+                </div>
 
-            <div className="flex justify-between text-sm">
+                <div className="flex justify-between text-sm">
 
-              <span>IGV (18%)</span>
+                  <span>IGV (18%)</span>
 
-              <span className="tabular-nums">S/ {formatAmount(totals.tax)}</span>
+                  <span className="tabular-nums">S/ {formatAmount(totals.tax)}</span>
 
-            </div>
+                </div>
+              </>
+            ) : null}
 
             <div className="flex justify-between text-lg font-bold text-primary-800 border-t border-primary-200 pt-2">
 
