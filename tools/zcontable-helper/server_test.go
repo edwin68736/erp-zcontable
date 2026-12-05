@@ -11,14 +11,23 @@ import (
 )
 
 type fakeAuto struct {
-	mu     sync.Mutex
-	got    []Creds
-	err    error
-	block  chan struct{}
-	called chan struct{}
+	mu       sync.Mutex
+	got      []Creds
+	err      error
+	block    chan struct{}
+	called   chan struct{}
+	logins   []LoginJob
+	loginRes LoginResult
 }
 
-func (f *fakeAuto) PlameInfo() (bool, string) { return true, `C:\PLAME\PDT_PLAME.exe` }
+func (f *fakeAuto) PlameInfo() (bool, string)     { return true, `C:\PLAME\PDT_PLAME.exe` }
+func (f *fakeAuto) BrowserInfo() (string, string) { return "Chrome", `C:\chrome.exe` }
+func (f *fakeAuto) OpenLogin(ctx context.Context, j LoginJob) (LoginResult, error) {
+	f.mu.Lock()
+	f.logins = append(f.logins, j)
+	f.mu.Unlock()
+	return f.loginRes, f.err
+}
 func (f *fakeAuto) OpenPlame(ctx context.Context, c Creds) error {
 	f.mu.Lock()
 	f.got = append(f.got, c)
@@ -177,5 +186,61 @@ func TestUnaAperturaALaVez(t *testing.T) {
 	close(f.block)
 	if code := <-done; code != 200 {
 		t.Fatalf("la primera debía terminar bien, dio %d", code)
+	}
+}
+
+const loginBody = `{"url":"https://demo.tukifac.com/login","usuario":"ana@empresa.pe","clave":"Cl@ve 1&2","documento":"20123456786"}`
+
+func TestAbrirLogin(t *testing.T) {
+	f := &fakeAuto{loginRes: LoginResult{Submitted: true}}
+	h := NewServer(f, DefaultOrigins)
+
+	if w := do(h, "POST", "/v1/login/open", "https://sitio-malo.example", "application/json", loginBody); w.Code != 403 {
+		t.Fatalf("origen ajeno debe dar 403, dio %d", w.Code)
+	}
+	if w := do(h, "POST", "/v1/login/open", "", "application/json", loginBody); w.Code != 403 {
+		t.Fatalf("sin origen debe dar 403, dio %d", w.Code)
+	}
+	if w := do(h, "POST", "/v1/login/open", okOrigin, "text/plain", loginBody); w.Code != 415 {
+		t.Fatalf("sin application/json debe dar 415, dio %d", w.Code)
+	}
+	for name, body := range map[string]string{
+		"javascript":  `{"url":"javascript:alert(1)","usuario":"a","clave":"b"}`,
+		"file":        `{"url":"file:///c:/x","usuario":"a","clave":"b"}`,
+		"sin sitio":   `{"url":"https://","usuario":"a","clave":"b"}`,
+		"sin usuario": `{"url":"https://a.pe","usuario":" ","clave":"b"}`,
+		"sin clave":   `{"url":"https://a.pe","usuario":"a","clave":""}`,
+		"control":     `{"url":"https://a.pe","usuario":"a\nb","clave":"b"}`,
+		"roto":        `esto no es json`,
+	} {
+		if w := do(h, "POST", "/v1/login/open", okOrigin, "application/json", body); w.Code != 400 {
+			t.Errorf("%s: debía dar 400, dio %d", name, w.Code)
+		}
+	}
+	if len(f.logins) != 0 {
+		t.Fatal("los pedidos inválidos no deben llegar al automatizador")
+	}
+
+	w := do(h, "POST", "/v1/login/open", okOrigin, "application/json", loginBody)
+	if w.Code != 200 || len(f.logins) != 1 || !strings.Contains(w.Body.String(), `"submitted":true`) {
+		t.Fatalf("debió abrir: %d %s", w.Code, w.Body.String())
+	}
+	if f.logins[0] != (LoginJob{URL: "https://demo.tukifac.com/login", User: "ana@empresa.pe", Pass: "Cl@ve 1&2", Documento: "20123456786"}) {
+		t.Fatalf("datos recibidos (no se normalizan como la clave SOL): %+v", f.logins[0])
+	}
+	if strings.Contains(w.Body.String(), "Cl@ve") {
+		t.Fatal("la respuesta no debe repetir la clave")
+	}
+
+	f.err = herr(409, "other_site", "El sitio redirigió a otro dominio")
+	if w = do(h, "POST", "/v1/login/open", okOrigin, "application/json", loginBody); w.Code != 409 || !strings.Contains(w.Body.String(), `"other_site"`) {
+		t.Fatalf("debe propagar el error: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSaludoAnunciaElLogin(t *testing.T) {
+	w := do(NewServer(&fakeAuto{}, DefaultOrigins), "GET", "/v1/health", okOrigin, "", "")
+	if !strings.Contains(w.Body.String(), `"login":{"browser":"Chrome","supported":true}`) {
+		t.Fatalf("health debe anunciar el login y el navegador: %s", w.Body.String())
 	}
 }

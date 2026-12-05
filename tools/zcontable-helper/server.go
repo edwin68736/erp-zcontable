@@ -12,7 +12,7 @@ import (
 )
 
 // Version del auxiliar; el ERP la muestra al diagnosticar.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // Largos que admite el formulario de SUNAT (igual que browserSolInput del backend): usuario 8, clave 12.
 const (
@@ -44,6 +44,10 @@ func herr(status int, code, msg string) *HelperError {
 type Automator interface {
 	PlameInfo() (installed bool, path string)
 	OpenPlame(ctx context.Context, c Creds) error
+	// BrowserInfo: el navegador (Chrome o Edge) con el que se abren los sitios web ("" si no hay ninguno).
+	BrowserInfo() (name, path string)
+	// OpenLogin abre un sitio web en el navegador de ZContable y rellena su formulario de acceso.
+	OpenLogin(ctx context.Context, j LoginJob) (LoginResult, error)
 }
 
 // DefaultOrigins son las páginas del ERP que pueden hablar con el auxiliar (producción, pruebas y desarrollo local).
@@ -58,6 +62,9 @@ var DefaultOrigins = []string{
 
 // openTimeout acota todo el proceso (abrir PLAME en frío tarda ~10 s).
 const openTimeout = 75 * time.Second
+
+// loginTimeout acota abrir el navegador, cargar el sitio y rellenar el formulario.
+const loginTimeout = 70 * time.Second
 
 var reRUC = regexp.MustCompile(`^\d{11}$`)
 
@@ -129,11 +136,13 @@ type server struct {
 	auto    Automator
 	origins map[string]bool
 	busy    sync.Mutex
+	// loginSlot: de a una por vez (dos aperturas a la vez pelearían por abrir el mismo navegador), pero las demás esperan su turno.
+	loginSlot chan struct{}
 }
 
 // NewServer arma el servicio local. `origins` son los sitios web autorizados (se compara el origen exacto).
 func NewServer(a Automator, origins []string) http.Handler {
-	s := &server{auto: a, origins: map[string]bool{}}
+	s := &server{auto: a, origins: map[string]bool{}, loginSlot: make(chan struct{}, 1)}
 	for _, o := range origins {
 		if o = strings.ToLower(strings.TrimRight(strings.TrimSpace(o), "/")); o != "" {
 			s.origins[o] = true
@@ -142,6 +151,7 @@ func NewServer(a Automator, origins []string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/health", s.health)
 	mux.HandleFunc("/v1/plame/open", s.openPlame)
+	mux.HandleFunc("/v1/login/open", s.openLogin)
 	return s.cors(mux)
 }
 
@@ -196,12 +206,61 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	installed, path := s.auto.PlameInfo()
+	browser, _ := s.auto.BrowserInfo()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"name":    "ZContable Helper",
 		"version": Version,
 		"plame":   map[string]any{"installed": installed, "path": path},
+		// login: este auxiliar sabe abrir sitios web (facturador, AFP) y entrar solo; un auxiliar viejo no trae esta clave.
+		"login": map[string]any{"supported": true, "browser": browser},
 	})
+}
+
+func (s *server) openLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, herr(http.StatusMethodNotAllowed, "method_not_allowed", "Método no permitido."))
+		return
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "application/json") {
+		writeErr(w, herr(http.StatusUnsupportedMediaType, "invalid_data", "Se esperaba application/json."))
+		return
+	}
+	var body struct {
+		URL       string `json:"url"`
+		Usuario   string `json:"usuario"`
+		Clave     string `json:"clave"`
+		Documento string `json:"documento"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, herr(http.StatusBadRequest, "invalid_data", "No se entendió la petición."))
+		return
+	}
+	job, he := ValidateLogin(body.URL, body.Usuario, body.Clave, body.Documento)
+	if he != nil {
+		writeErr(w, he)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)
+	defer cancel()
+	select {
+	case s.loginSlot <- struct{}{}:
+		defer func() { <-s.loginSlot }()
+	case <-ctx.Done():
+		writeErr(w, herr(http.StatusConflict, "busy", "Hay otra apertura en curso; intente de nuevo."))
+		return
+	}
+	res, err := s.auto.OpenLogin(ctx, job)
+	if err != nil {
+		if he, ok := err.(*HelperError); ok {
+			writeErr(w, he)
+			return
+		}
+		writeErr(w, herr(http.StatusInternalServerError, "internal", "No se pudo abrir el sitio: "+err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "submitted": res.Submitted, "reason": res.Reason})
 }
 
 func (s *server) openPlame(w http.ResponseWriter, r *http.Request) {

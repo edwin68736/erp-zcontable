@@ -10,6 +10,8 @@ export const LOCAL_HELPER_URL = 'http://127.0.0.1:47831';
 
 /** PLAME puede tardar ~10 s en abrirse en frío; el auxiliar corta a los 75 s. */
 const OPEN_TIMEOUT_MS = 90_000;
+/** Abrir el navegador, cargar el sitio y rellenar el formulario; el auxiliar corta a los 70 s. */
+const LOGIN_TIMEOUT_MS = 80_000;
 const HEALTH_TIMEOUT_MS = 3_000;
 
 /** `unreachable`: el auxiliar no responde (no instalado, apagado o el navegador bloqueó el acceso a la red local). */
@@ -26,7 +28,8 @@ export class LocalHelperError extends Error {
 
 export type PlameCredentials = { ruc: string; usuario: string; clave: string };
 
-export type LocalHelperHealth = { version: string; plameInstalled: boolean };
+/** `loginSupported`: este auxiliar sabe entrar a sitios web (facturador, AFP); los de la primera versión solo abren PLAME. */
+export type LocalHelperHealth = { version: string; plameInstalled: boolean; loginSupported: boolean; browser: string };
 
 function isAbort(e: unknown): boolean {
   return e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError');
@@ -36,11 +39,37 @@ function isAbort(e: unknown): boolean {
 export async function localHelperHealth(): Promise<LocalHelperHealth> {
   try {
     const res = await fetch(`${LOCAL_HELPER_URL}/v1/health`, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS), cache: 'no-store' });
-    const body = (await res.json()) as { version?: string; plame?: { installed?: boolean } };
-    return { version: body.version ?? '', plameInstalled: Boolean(body.plame?.installed) };
+    const body = (await res.json()) as { version?: string; plame?: { installed?: boolean }; login?: { supported?: boolean; browser?: string } };
+    return { version: body.version ?? '', plameInstalled: Boolean(body.plame?.installed), loginSupported: Boolean(body.login?.supported), browser: body.login?.browser ?? '' };
   } catch {
     throw new LocalHelperError('unreachable', 'El auxiliar de ZContable no responde en esta PC.');
   }
+}
+
+/** POST al auxiliar local. Los errores traen el código del auxiliar y un mensaje ya redactado. */
+async function postHelper<T extends { ok?: boolean; code?: string; message?: string }>(path: string, payload: unknown, timeoutMs: number, timeoutMessage: string, fallbackMessage: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${LOCAL_HELPER_URL}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    if (isAbort(e)) throw new LocalHelperError('timeout', timeoutMessage);
+    throw new LocalHelperError('unreachable', 'El auxiliar de ZContable no responde en esta PC.');
+  }
+  let body = {} as T;
+  try {
+    body = await res.json();
+  } catch {
+    /* sin cuerpo: se usa el estado HTTP */
+  }
+  if (!res.ok || body.ok === false) {
+    throw new LocalHelperError(body.code ?? `http_${res.status}`, body.message ?? fallbackMessage);
+  }
+  return body;
 }
 
 /**
@@ -48,27 +77,25 @@ export async function localHelperHealth(): Promise<LocalHelperHealth> {
  * Los errores traen el código del auxiliar (`plame_not_installed`, `screen_unknown`, `interrupted`, `busy`…) y un mensaje ya redactado.
  */
 export async function openPlame(c: PlameCredentials): Promise<void> {
-  let res: Response;
-  try {
-    res = await fetch(`${LOCAL_HELPER_URL}/v1/plame/open`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(c),
-      signal: AbortSignal.timeout(OPEN_TIMEOUT_MS),
-    });
-  } catch (e) {
-    if (isAbort(e)) throw new LocalHelperError('timeout', 'PLAME tardó demasiado en responder.');
-    throw new LocalHelperError('unreachable', 'El auxiliar de ZContable no responde en esta PC.');
-  }
-  let body: { ok?: boolean; code?: string; message?: string } = {};
-  try {
-    body = await res.json();
-  } catch {
-    /* sin cuerpo: se usa el estado HTTP */
-  }
-  if (!res.ok || body.ok === false) {
-    throw new LocalHelperError(body.code ?? `http_${res.status}`, body.message ?? 'No se pudo abrir PLAME.');
-  }
+  await postHelper('/v1/plame/open', c, OPEN_TIMEOUT_MS, 'PLAME tardó demasiado en responder.', 'No se pudo abrir PLAME.');
+}
+
+export type LoginCredentials = { url: string; usuario: string; clave: string; documento?: string };
+
+/**
+ * Pide al auxiliar que abra un sitio (facturador, AFP Net…) en el navegador de ZContable y entre con el usuario y la contraseña.
+ * `submitted` indica si se envió el formulario; si no (captcha, otro campo), la persona lo completa en esa ventana.
+ * Errores: `browser_not_installed`, `browser_failed`, `other_site` (el sitio redirigió a otro dominio), `no_form`, `busy`…
+ */
+export async function openLoginInBrowser(c: LoginCredentials): Promise<{ submitted: boolean; reason: string }> {
+  const r = await postHelper<{ ok?: boolean; code?: string; message?: string; submitted?: boolean; reason?: string }>(
+    '/v1/login/open',
+    c,
+    LOGIN_TIMEOUT_MS,
+    'El sitio tardó demasiado en responder.',
+    'No se pudo abrir el sitio.',
+  );
+  return { submitted: Boolean(r.submitted), reason: r.reason ?? '' };
 }
 
 type PlameRow = { ruc?: string | null; sol_usuario?: string | null; sol_clave?: string | null; sol_configurado?: boolean };

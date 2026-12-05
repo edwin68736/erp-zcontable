@@ -1,7 +1,7 @@
 # ZContable Accesos (extensión de Chrome y Edge)
 
 Desde *Claves SOL* → «Accesos ▾» → **Facturador** o **AFP Net**: abre el sitio **y entra solo** (rellena el formulario de acceso).
-Sin la extensión, esos botones ofrecen instalarla (se descarga del propio ERP) y abren el modal de siempre para copiar los datos a mano.
+Si no está la extensión, el ERP usa el **auxiliar de Windows** (`tools/zcontable-helper`), que hace lo mismo en una ventana de navegador propia; sin ninguno de los dos, ofrece instalar el auxiliar (se descarga del propio ERP) y abre el modal de siempre para copiar los datos a mano.
 
 - **Facturador**: usuario y contraseña; envía el formulario.
 - **AFP Net**: RUC, usuario y clave; el sitio pide además un captcha de imagen, así que **no envía**: deja el cursor en el captcha y la

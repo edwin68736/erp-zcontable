@@ -70,7 +70,9 @@ Dos piezas viven fuera del navegador y el ERP las ofrece para descargar desde el
 lista cerrada, embebidas con `go:embed` en `backend/downloads/`, así que viajan con cualquier despliegue sin pasos extra):
 
 - `tools/zcontable-extension` → `ZContableAccesos.zip`: extensión de Chrome/Edge; el botón Facturador y AFP Net de Claves SOL entran solos.
-- `tools/zcontable-helper` → `ZContableHelper.exe`: auxiliar de Windows; el botón PLAME abre PLAME y escribe la clave SOL.
+- `tools/zcontable-helper` → `ZContableHelper.exe`: auxiliar de Windows; el botón PLAME abre PLAME y escribe la clave SOL, y (v1.1) también
+  entra solo a Facturador y AFP Net en una ventana de Chrome/Edge propia. El ERP prueba primero la extensión y, si no está, el auxiliar. Su
+  `fill.js` es copia del de la extensión (`build.ps1` lo copia; una prueba falla si difieren).
 
 Si cambias su código: correr su `build.ps1` (deja el archivo en `backend/downloads/`) y **commitear ese archivo**. Si no, el ERP seguirá
 ofreciendo la versión vieja. La extensión se prueba con `node tools/zcontable-extension/test/e2e.mjs` (Edge real); ver sus README.

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LocalHelperError, localHelperHealth, openPlame, plameBlockedReason } from './localHelper';
+import { LocalHelperError, localHelperHealth, openLoginInBrowser, openPlame, plameBlockedReason } from './localHelper';
 
 const creds = { ruc: '20123456789', usuario: 'ABC12345', clave: 'Secreta123' };
 
@@ -57,7 +57,12 @@ describe('openPlame', () => {
 describe('localHelperHealth', () => {
   it('lee la versión y si PLAME está instalado', async () => {
     mockFetch(() => json(200, { ok: true, version: '1.0.0', plame: { installed: true } }));
-    await expect(localHelperHealth()).resolves.toEqual({ version: '1.0.0', plameInstalled: true });
+    await expect(localHelperHealth()).resolves.toEqual({ version: '1.0.0', plameInstalled: true, loginSupported: false, browser: '' });
+  });
+
+  it('un auxiliar nuevo anuncia que sabe entrar a sitios web y con qué navegador', async () => {
+    mockFetch(() => json(200, { ok: true, version: '1.1.0', plame: { installed: false }, login: { supported: true, browser: 'Chrome' } }));
+    await expect(localHelperHealth()).resolves.toMatchObject({ loginSupported: true, browser: 'Chrome', plameInstalled: false });
   });
 
   it('sin auxiliar: «unreachable»', async () => {
@@ -79,5 +84,34 @@ describe('plameBlockedReason', () => {
   });
   it('sin permiso para ver la clave no alcanza aunque esté configurada', () => {
     expect(plameBlockedReason({ ruc: '1', sol_usuario: '', sol_clave: '', sol_configurado: true })).toContain('no puede ver');
+  });
+});
+
+describe('openLoginInBrowser', () => {
+  const login = { url: 'https://demo.tukifac.com/login', usuario: 'ana@empresa.pe', clave: 'Cl@ve 1&2', documento: '20123456786' };
+
+  it('manda url, usuario y clave en el cuerpo (nunca en la dirección) y devuelve si se envió el formulario', async () => {
+    let seen: { url: string; init?: RequestInit } | null = null;
+    mockFetch((url, init) => {
+      seen = { url, init };
+      return json(200, { ok: true, submitted: false, reason: 'captcha' });
+    });
+    await expect(openLoginInBrowser(login)).resolves.toEqual({ submitted: false, reason: 'captcha' });
+    expect(seen!.url).toBe('http://127.0.0.1:47831/v1/login/open');
+    expect(seen!.url).not.toContain('Cl@ve');
+    expect(JSON.parse(String(seen!.init?.body))).toEqual(login);
+    expect((seen!.init?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+  });
+
+  it('un error del auxiliar conserva su código (p. ej. el sitio redirigió a otro dominio)', async () => {
+    mockFetch(() => json(409, { ok: false, code: 'other_site', message: 'El sitio redirigió a otro dominio' }));
+    await expect(openLoginInBrowser(login)).rejects.toMatchObject({ code: 'other_site', message: 'El sitio redirigió a otro dominio' });
+  });
+
+  it('sin auxiliar: «unreachable»', async () => {
+    mockFetch(() => {
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(openLoginInBrowser(login)).rejects.toMatchObject({ code: 'unreachable' });
   });
 });

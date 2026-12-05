@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import { SUNAT_TARGETS, type SunatAccessTarget } from '../../utils/sunatSol';
 import { accessSiteUrl, AFP_NET_URL } from '../../utils/accessLinks';
-import { plameBlockedReason } from '../../utils/localHelper';
+import { localHelperHealth, openLoginInBrowser, plameBlockedReason, type LocalHelperError } from '../../utils/localHelper';
 import { accessExtensionAvailable, openLoginViaExtension } from '../../utils/accessExtension';
 import { downloadInstaller, installerUrl } from '../../utils/downloads';
 import { notify } from '../../utils/notify';
@@ -18,7 +18,7 @@ type Props = {
   onOpenPlame: (row: CompanyAccessCredentialRow) => void;
 };
 
-/** Si la persona ya eligió «Entrar a mano» en esta sesión, no se le vuelve a ofrecer instalar la extensión en cada clic. */
+/** Si la persona ya eligió «Entrar a mano» en esta sesión, no se le vuelve a ofrecer instalar el auxiliar en cada clic. */
 const EXT_PROMPT_DISMISSED = 'zc_access_extension_prompt_dismissed';
 
 const PILL =
@@ -37,7 +37,7 @@ type Item = {
 /**
  * Columna «Accesos» de Claves SOL: un menú desplegable con los accesos de la empresa (SUNAT, Pagos, SUNAFIL, PLAME, AFP y
  * Facturador), cada uno con su botón y su logo. SUNAT, Pagos y SUNAFIL entran con la clave SOL; PLAME se abre en la PC con el
- * auxiliar local y entra solo; AFP y Facturador abren su sitio y ofrecen copiar el usuario y la clave guardados. El menú sale en una capa aparte (no lo recorta el desplazamiento de la tabla).
+ * auxiliar local y entra solo; AFP y Facturador entran solos con la extensión o con el auxiliar, y si no, ofrecen copiar el usuario y la clave guardados. El menú sale en una capa aparte (no lo recorta el desplazamiento de la tabla).
  */
 export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpenPlame }: Props) {
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -45,8 +45,9 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [handoff, setHandoff] = useState<'afp' | 'facturador' | null>(null);
-  /** Sin la extensión «ZContable Accesos», el facturador cae al modal de copiar usuario y contraseña (con una nota para instalarla). */
+  /** Sin extensión ni auxiliar, AFP y facturador caen al modal de copiar usuario y contraseña (con una nota para instalarlos). */
   const [noExtension, setNoExtension] = useState(false);
+  const opening = useRef(false);
   const company = row.business_name || 'la empresa';
 
   const close = useCallback(() => setOpen(false), []);
@@ -96,43 +97,76 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
   };
 
   /**
-   * AFP Net y Facturador: con la extensión «ZContable Accesos» instalada, abre el sitio y entra solo (rellena el formulario de acceso).
-   * Sin ella ofrece instalarla (se descarga del propio ERP); en todo caso, o si faltan datos, abre el modal que deja copiarlos a mano.
+   * AFP Net y Facturador entran solos de dos maneras, la primera que haya: (1) la extensión «ZContable Accesos» del navegador,
+   * (2) el auxiliar de ZContable de la PC, que abre el sitio en una ventana propia y rellena el formulario. Sin ninguna, ofrece
+   * instalar el auxiliar (se descarga del propio ERP); en todo caso, o si algo falla, abre el modal que deja copiar los datos a mano.
    */
   const openWithExtension = async (kind: 'afp' | 'facturador', login: { url: string; usuario: string; clave: string; documento?: string }) => {
-    if (login.usuario.trim() && login.clave) {
-      if (await accessExtensionAvailable()) {
-        const r = await openLoginViaExtension({ ...login, usuario: login.usuario.trim() });
-        if (r.ok) return;
-        notify.warning('No se pudo abrir con la extensión', 'Se muestra el acceso manual.');
-      } else {
-        let dismissed = false;
-        try {
-          dismissed = window.sessionStorage.getItem(EXT_PROMPT_DISMISSED) === '1';
-        } catch {
-          /* sin almacenamiento: se pregunta siempre */
-        }
-        if (!dismissed) {
-          const install = await notify.confirm({
-            title: 'Instale la extensión de ZContable',
-            message:
-              'Con la extensión «ZContable Accesos», este botón abre el sitio y entra solo, sin copiar usuario ni contraseña.\n\nSe instala una sola vez: 1) descargue y descomprima el archivo; 2) abra chrome://extensions (o edge://extensions) y active «Modo de desarrollador»; 3) pulse «Cargar descomprimida» y elija la carpeta.',
-            confirmLabel: 'Descargar la extensión',
-            cancelLabel: 'Entrar a mano',
-            icon: 'info',
-          });
-          if (install) downloadInstaller('ZContableAccesos.zip');
-          else
+    if (opening.current) return;
+    opening.current = true;
+    try {
+      if (login.usuario.trim() && login.clave) {
+        const creds = { ...login, usuario: login.usuario.trim() };
+        const label = kind === 'afp' ? 'AFP Net' : 'el facturador';
+        if (await accessExtensionAvailable()) {
+          const r = await openLoginViaExtension(creds);
+          if (r.ok) return;
+          notify.warning('No se pudo abrir con la extensión', 'Se muestra el acceso manual.');
+        } else {
+          const health = await localHelperHealth().catch(() => null);
+          if (health?.loginSupported && health.browser) {
+            const loading = notify.loading(`Abriendo ${label}…`, 'Se abre una ventana de ZContable y se escribe el acceso.');
             try {
-              window.sessionStorage.setItem(EXT_PROMPT_DISMISSED, '1');
-            } catch {
-              /* nada */
+              const r = await openLoginInBrowser(creds);
+              loading.close();
+              if (r.reason === 'captcha' || r.reason === 'extra_fields') {
+                void notify.info('Complete el acceso', 'ZContable llenó los datos en la ventana abierta. Escriba el captcha y pulse Ingresar.');
+              }
+              return;
+            } catch (e) {
+              loading.close();
+              const err = e as LocalHelperError;
+              notify.warning('No se pudo entrar solo', `${err.message || 'Inténtelo de nuevo.'} Se muestra el acceso manual.`);
             }
+          } else {
+            await offerAutoLogin(health ? 'update' : 'install');
+          }
         }
+        setNoExtension(true);
       }
-      setNoExtension(true);
+      setHandoff(kind);
+    } finally {
+      opening.current = false;
     }
-    setHandoff(kind);
+  };
+
+  /** Sin auxiliar (o con uno viejo que no sabe entrar a sitios web): ofrece descargarlo, una vez por sesión del navegador. */
+  const offerAutoLogin = async (why: 'install' | 'update') => {
+    let dismissed = false;
+    try {
+      dismissed = window.sessionStorage.getItem(EXT_PROMPT_DISMISSED) === '1';
+    } catch {
+      /* sin almacenamiento: se pregunta siempre */
+    }
+    if (dismissed) return;
+    const install = await notify.confirm({
+      title: why === 'update' ? 'Actualice el auxiliar de ZContable' : 'Instale el auxiliar de ZContable',
+      message:
+        (why === 'update'
+          ? 'El auxiliar instalado en esta PC es de una versión anterior y no sabe entrar a sitios web.'
+          : 'Con el auxiliar de ZContable, este botón abre el sitio en una ventana propia y entra solo, sin copiar usuario ni contraseña (el mismo auxiliar abre PLAME).') +
+        '\n\nSe instala una sola vez: descargue ZContableHelper.exe y ábralo (si Windows avisa que no está firmado: «Más información» → «Ejecutar de todos modos»). Luego vuelva a pulsar este botón.',
+      confirmLabel: 'Descargar el auxiliar',
+      cancelLabel: 'Entrar a mano',
+      icon: 'info',
+    });
+    if (install) downloadInstaller('ZContableHelper.exe');
+    else
+      try {
+        window.sessionStorage.setItem(EXT_PROMPT_DISMISSED, '1');
+      } catch {
+        /* nada */
+      }
   };
 
   const plameBlocked = plameBlockedReason(row);
@@ -176,11 +210,15 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
 
   const extensionHint = noExtension ? (
     <>
-      Para entrar sin copiar nada, instale la extensión <b>ZContable Accesos</b> (Chrome o Edge):{' '}
+      Para entrar sin copiar nada, instale el <b>auxiliar de ZContable</b>:{' '}
+      <a href={installerUrl('ZContableHelper.exe')} className="font-semibold underline" download>
+        descargarlo
+      </a>{' '}
+      (o la extensión{' '}
       <a href={installerUrl('ZContableAccesos.zip')} className="font-semibold underline" download>
-        descargarla
-      </a>
-      .
+        ZContable Accesos
+      </a>{' '}
+      para Chrome y Edge).
     </>
   ) : null;
 

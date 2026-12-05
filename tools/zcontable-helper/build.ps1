@@ -3,6 +3,9 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
+# fill.js (el reconocedor de formularios) es el mismo de la extensión: se copia aquí para incrustarlo en el .exe.
+Copy-Item (Join-Path $PSScriptRoot '..\zcontable-extension\fill.js') (Join-Path $PSScriptRoot 'fill.js') -Force
+
 go vet ./...
 go test ./...
 
