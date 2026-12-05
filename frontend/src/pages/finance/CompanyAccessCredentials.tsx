@@ -4,8 +4,9 @@ import { auth } from '../../services/auth';
 import { P } from '../../rbac/codes';
 import Pagination from '../../components/Pagination';
 import { PAGE_FILL_CLASS } from '../../constants/pageLayout';
-import { SUNAT_TARGETS, solAccessMissing, type SunatAccessTarget } from '../../utils/sunatSol';
+import { solAccessMissing, type SunatAccessTarget } from '../../utils/sunatSol';
 import SunatAccessModal from '../../components/finance/SunatAccessModal';
+import AccessActionsMenu from '../../components/finance/AccessActionsMenu';
 import {
   companyAccessCredentialsService,
   type CompanyAccessCredentialFilterFacets,
@@ -795,7 +796,7 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
                 <th colSpan={solGroupCols} className={TH_GROUP}>
                   Claves SOL
                 </th>
-                <th rowSpan={2} className={`${TH_COL} min-w-[16.5rem]`}>
+                <th rowSpan={2} className={`${TH_COL} min-w-[11rem]`}>
                   Accesos
                 </th>
                 <th colSpan={3} className={TH_GROUP}>
@@ -883,27 +884,7 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
                     <td className={`${TD} text-center`}>{row.supervisor_username || '—'}</td>
                     <td className="px-2 py-2 text-xs border-b border-slate-100/90 align-top whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1">
-                        {(Object.keys(SUNAT_TARGETS) as SunatAccessTarget[]).map((t) => {
-                          const missing = solMissing(row);
-                          const { label, image, imageWidth } = SUNAT_TARGETS[t];
-                          return (
-                            <button
-                              key={t}
-                              type="button"
-                              onClick={() => handleOpenSunat(row, t)}
-                              disabled={Boolean(missing)}
-                              title={
-                                missing
-                                  ? `Falta ${missing}: complételo con "Editar"`
-                                  : `Ingresar a ${label} con la clave SOL de esta empresa (abre una pestaña nueva)`
-                              }
-                              aria-label={`Ingresar a ${label} como ${row.business_name || 'la empresa'}`}
-                              className="inline-flex shrink-0 rounded-full bg-white ring-1 ring-slate-200 transition hover:brightness-95 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:grayscale disabled:hover:brightness-100 disabled:hover:shadow-none"
-                            >
-                              <img src={image} width={imageWidth} height={96} alt="" aria-hidden draggable={false} className="h-6 w-auto max-w-none shrink-0 select-none" />
-                            </button>
-                          );
-                        })}
+                        <AccessActionsMenu row={row} solMissing={solMissing(row)} onOpenSunat={handleOpenSunat} />
                         {(() => {
                           const missing = solMissing(row);
                           const busy = apiBusy[row.company_id];
