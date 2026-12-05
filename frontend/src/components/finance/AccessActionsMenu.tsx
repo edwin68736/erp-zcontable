@@ -119,7 +119,10 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
             try {
               const r = await openLoginInBrowser(creds);
               loading.close();
-              if (r.reason === 'captcha' || r.reason === 'extra_fields') {
+              if (r.reason === 'pending') {
+                // El sitio tarda en cargar: la ventana de ZContable sigue sola y avisa allí si no logra entrar.
+                void notify.info('Abriendo ' + label, 'El sitio está cargando en la ventana de ZContable; entrará solo apenas aparezca el formulario.');
+              } else if (r.reason === 'captcha' || r.reason === 'extra_fields') {
                 void notify.info('Complete el acceso', 'ZContable llenó los datos en la ventana abierta. Escriba el captcha y pulse Ingresar.');
               }
               return;

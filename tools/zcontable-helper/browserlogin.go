@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -209,6 +210,8 @@ func (w *wsConn) readMessage() ([]byte, error) {
 type cdp struct {
 	ws *wsConn
 	id int
+	// perCall acota cada comando (0 = 15 s): una página que no responde no debe agotar todo el tiempo del trabajo.
+	perCall time.Duration
 }
 
 type cdpError struct{ Message string }
@@ -226,9 +229,15 @@ func (c *cdp) call(ctx context.Context, session, method string, params any) (jso
 		req["sessionId"] = session
 	}
 	raw, _ := json.Marshal(req)
-	if dl, ok := ctx.Deadline(); ok {
-		_ = c.ws.c.SetDeadline(dl)
+	limit := c.perCall
+	if limit == 0 {
+		limit = 15 * time.Second
 	}
+	dl := time.Now().Add(limit)
+	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
+		dl = d
+	}
+	_ = c.ws.c.SetDeadline(dl)
 	if err := c.ws.writeFrame(0x1, raw); err != nil {
 		return nil, err
 	}
@@ -334,6 +343,11 @@ func jsString(v any) string {
 func probeExpr() string {
 	return "(()=>{ if(!globalThis.ZCFill){\n" + fillJS + "\n}\n" +
 		"const f=ZCFill.findLoginForm(document); return {host:location.hostname,form:!!f}; })()"
+}
+
+// noticeExpr muestra un aviso pequeño en una esquina de la página (se quita solo).
+func noticeExpr(text, bg string) string {
+	return `(()=>{try{const host=document.createElement('div');host.style.cssText='all:initial;position:fixed;z-index:2147483647;top:12px;right:12px;';const root=host.attachShadow({mode:'closed'});const box=document.createElement('div');box.textContent=` + jsString(text) + `;box.style.cssText='font:13px/1.4 system-ui,sans-serif;background:` + bg + `;color:#fff;padding:9px 14px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:320px;';root.appendChild(box);document.documentElement.appendChild(host);setTimeout(()=>host.remove(),9000);}catch(e){} return true;})()`
 }
 
 // fillExpr rellena (y envía, si es seguro) el formulario. Solo se manda cuando la página ya es del sitio esperado.
@@ -444,45 +458,62 @@ func openLoginInBrowser(ctx context.Context, cfg browserCfg, job LoginJob) (Logi
 	}
 	sess := att.SessionID
 	_, _ = c.call(ctx, "", "Target.activateTarget", map[string]any{"targetId": targetID})
-	if _, err := c.call(ctx, sess, "Page.navigate", map[string]any{"url": job.URL}); err != nil {
+	log.Printf("login: navegador listo (nuevo=%v), abriendo %s", fresh, siteHost(job.URL))
+	// Un sitio lento tarda en contestar y Page.navigate espera a que empiece a cargar: no es un fallo, se sigue con la espera.
+	if _, err := c.call(ctx, sess, "Page.navigate", map[string]any{"url": job.URL}); err != nil && !isTimeout(err) {
 		return LoginResult{}, err
 	}
 	_, _ = c.call(ctx, sess, "Page.bringToFront", nil)
 
-	expected := ""
-	if u, err := url.Parse(job.URL); err == nil {
-		expected = u.Hostname()
+	// Si no se logra entrar, la persona lo ve en la propia ventana (el ERP puede haber dejado de esperar).
+	warn := func(text string) {
+		wctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		var ok bool
+		_ = c.evalValue(wctx, sess, noticeExpr(text, "#b45309"), false, &ok)
 	}
+
+	expected := siteHost(job.URL)
 	wait := cfg.formTimeout
 	if wait == 0 {
 		wait = 30 * time.Second
 	}
 	deadline := time.Now().Add(wait)
-	lastHost := ""
+	lastHost, lastForm := "", false
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		var p struct {
 			Host string `json:"host"`
 			Form bool   `json:"form"`
 		}
-		// Mientras la página navega el contexto cambia y esto falla: se reintenta.
+		// Mientras la página navega el contexto cambia, o la página tarda en responder: esto falla y se reintenta.
 		if err := c.evalValue(ctx, sess, probeExpr(), false, &p); err == nil {
-			lastHost = p.Host
+			if p.Host != lastHost || p.Form != lastForm {
+				log.Printf("login: la página es de %q, formulario=%v", p.Host, p.Form)
+				lastHost, lastForm = p.Host, p.Form
+			}
 			if p.Form {
 				if !sameSite(p.Host, expected) {
+					warn("ZContable no escribió la contraseña: el sitio cambió de dominio (" + p.Host + "). Entre a mano.")
 					return LoginResult{}, herr(http.StatusConflict, "other_site",
 						"El sitio redirigió a otro dominio ("+p.Host+"). Por seguridad no se escribió la contraseña: entre a mano.")
 				}
+				// Al enviar el formulario la página se va y su respuesta puede no llegar nunca: se espera poco y no es un fallo.
+				c.perCall = 6 * time.Second
 				var res LoginResult
-				if err := c.evalValue(ctx, sess, fillExpr(job), true, &res); err != nil {
-					// El envío del formulario recarga la página y puede cortar la respuesta: no es un fallo.
-					if strings.Contains(err.Error(), "context") || strings.Contains(err.Error(), "navigat") {
+				err := c.evalValue(ctx, sess, fillExpr(job), true, &res)
+				c.perCall = 0
+				if err != nil {
+					if isTimeout(err) || strings.Contains(err.Error(), "context") || strings.Contains(err.Error(), "navigat") {
+						log.Printf("login: formulario enviado (la página cambió)")
 						return LoginResult{Submitted: true, Reason: "navigated"}, nil
 					}
 					return LoginResult{}, err
 				}
 				if res.Reason == "no_form" {
+					time.Sleep(400 * time.Millisecond)
 					continue
 				}
+				log.Printf("login: listo (enviado=%v, motivo=%q)", res.Submitted, res.Reason)
 				return res, nil
 			}
 		}
@@ -495,5 +526,20 @@ func openLoginInBrowser(ctx context.Context, cfg browserCfg, job LoginJob) (Logi
 	if lastHost != "" {
 		msg += " (" + lastHost + ")"
 	}
+	log.Printf("login: %s", msg)
+	warn("ZContable no encontró el formulario de acceso. Si ya hay una sesión abierta no hace falta; si no, entre a mano.")
 	return LoginResult{}, herr(http.StatusUnprocessableEntity, "no_form", msg+". Si ya había una sesión abierta, no hace falta entrar.")
+}
+
+// siteHost es el nombre del sitio de una dirección (para compararlo y para el registro; nunca se registran datos de acceso).
+func siteHost(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Hostname()
+	}
+	return ""
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }

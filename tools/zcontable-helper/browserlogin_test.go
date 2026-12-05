@@ -65,6 +65,7 @@ func TestEntrarEnUnNavegadorReal(t *testing.T) {
 
 	var mu sync.Mutex
 	var posts []postRec
+	var srv *httptest.Server
 	mux := http.NewServeMux()
 	html := func(s string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -80,9 +81,17 @@ func TestEntrarEnUnNavegadorReal(t *testing.T) {
 	}
 	mux.HandleFunc("/tuki", html(simpleLogin))
 	mux.HandleFunc("/afp", html(fixture(t, "afpnet-login.html")))
+	mux.HandleFunc("/tuki-real", html(fixture(t, "tukifac-login-form.html"))) // HTML real del facturador Tukifac
 	mux.HandleFunc("/captcha", html(strings.Replace(simpleLogin, "<button", `<div class="g-recaptcha" data-sitekey="x"></div><button`, 1)))
+	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) { // sitio lento: tarda en contestar
+		time.Sleep(4 * time.Second)
+		html(simpleLogin)(w, r)
+	})
+	mux.HandleFunc("/leaves", func(w http.ResponseWriter, r *http.Request) { // al enviar, la página se va a OTRO sitio (cambia de proceso)
+		u, _ := url.Parse(srv.URL)
+		html(strings.Replace(simpleLogin, `action="/tuki"`, `action="http://localhost:`+u.Port()+`/tuki"`, 1))(w, r)
+	})
 	mux.HandleFunc("/logged", html(`<!doctype html><title>Panel</title><h1>Bienvenido</h1><input type="text" name="buscar">`))
-	var srv *httptest.Server
 	mux.HandleFunc("/redir", func(w http.ResponseWriter, r *http.Request) {
 		u, _ := url.Parse(srv.URL)
 		http.Redirect(w, r, "http://localhost:"+u.Port()+"/tuki", http.StatusFound) // mismo servidor, OTRO nombre de sitio
@@ -120,6 +129,17 @@ func TestEntrarEnUnNavegadorReal(t *testing.T) {
 		t.Fatalf("se envió algo distinto: %v", form)
 	}
 
+	// 1b) el HTML real de Tukifac: debe terminar sin colgarse
+	t0 := time.Now()
+	res, err = open("/tuki-real", "")
+	if err != nil || !res.Submitted {
+		t.Fatalf("Tukifac real: debió enviar el formulario: %+v %v", res, err)
+	}
+	if d := time.Since(t0); d > 10*time.Second {
+		t.Fatalf("Tukifac real tardó %v", d)
+	}
+	waitFor(t, func() bool { return len(postsFor("/tuki-real")) == 1 })
+
 	// 2) con captcha: se rellena pero NO se envía
 	res, err = open("/captcha", "")
 	if err != nil || res.Submitted || res.Reason != "captcha" {
@@ -149,6 +169,18 @@ func TestEntrarEnUnNavegadorReal(t *testing.T) {
 	}
 	if len(postsFor("/tuki")) != before {
 		t.Fatal("no se debía enviar nada")
+	}
+
+	// 4b) sitio lento y formulario que al enviarse deja la página: no se cuelga esperando una respuesta que no llega
+	for _, p := range []string{"/slow", "/leaves"} {
+		t0 = time.Now()
+		res, err = open(p, "")
+		if err != nil || !res.Submitted {
+			t.Fatalf("%s: debió enviar el formulario: %+v %v", p, res, err)
+		}
+		if d := time.Since(t0); d > 14*time.Second {
+			t.Fatalf("%s: tardó %v (se quedó esperando)", p, d)
+		}
 	}
 
 	// 5) sin formulario (p. ej. ya hay sesión): no se escribe nada y se avisa

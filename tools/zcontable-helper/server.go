@@ -242,25 +242,43 @@ func (s *server) openLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, he)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)
-	defer cancel()
+	waitCtx, cancelWait := context.WithTimeout(r.Context(), loginReplyAfter+loginSlotWait)
+	defer cancelWait()
 	select {
 	case s.loginSlot <- struct{}{}:
-		defer func() { <-s.loginSlot }()
-	case <-ctx.Done():
+	case <-waitCtx.Done():
 		writeErr(w, herr(http.StatusConflict, "busy", "Hay otra apertura en curso; intente de nuevo."))
 		return
 	}
-	res, err := s.auto.OpenLogin(ctx, job)
-	if err != nil {
-		if he, ok := err.(*HelperError); ok {
-			writeErr(w, he)
+	// El trabajo sigue aunque el ERP deje de esperar: un sitio lento no debe dejar la pantalla del ERP «cargando». Si pasa
+	// loginReplyAfter sin terminar, se responde «pending» y la ventana sigue rellenándose sola (y avisa allí si no puede).
+	type outcome struct {
+		res LoginResult
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		defer func() { <-s.loginSlot }()
+		ctx, cancel := context.WithTimeout(context.Background(), loginTimeout)
+		defer cancel()
+		res, err := s.auto.OpenLogin(ctx, job)
+		done <- outcome{res, err}
+	}()
+	select {
+	case o := <-done:
+		if o.err != nil {
+			if he, ok := o.err.(*HelperError); ok {
+				writeErr(w, he)
+				return
+			}
+			writeErr(w, herr(http.StatusInternalServerError, "internal", "No se pudo abrir el sitio: "+o.err.Error()))
 			return
 		}
-		writeErr(w, herr(http.StatusInternalServerError, "internal", "No se pudo abrir el sitio: "+err.Error()))
-		return
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "submitted": o.res.Submitted, "reason": o.res.Reason})
+	case <-time.After(loginReplyAfter):
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "submitted": false, "reason": "pending"})
+	case <-r.Context().Done():
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "submitted": res.Submitted, "reason": res.Reason})
 }
 
 func (s *server) openPlame(w http.ResponseWriter, r *http.Request) {
@@ -306,3 +324,9 @@ func (s *server) openPlame(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
+
+// loginSlotWait: cuánto espera una apertura a que termine la anterior antes de rendirse con «busy».
+const loginSlotWait = 20 * time.Second
+
+// loginReplyAfter: pasado este tiempo sin terminar, el ERP recibe «pending» y la ventana sigue sola (variable para las pruebas).
+var loginReplyAfter = 12 * time.Second

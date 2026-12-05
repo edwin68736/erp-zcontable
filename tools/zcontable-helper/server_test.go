@@ -11,13 +11,14 @@ import (
 )
 
 type fakeAuto struct {
-	mu       sync.Mutex
-	got      []Creds
-	err      error
-	block    chan struct{}
-	called   chan struct{}
-	logins   []LoginJob
-	loginRes LoginResult
+	mu         sync.Mutex
+	got        []Creds
+	err        error
+	block      chan struct{}
+	called     chan struct{}
+	logins     []LoginJob
+	loginBlock chan struct{}
+	loginRes   LoginResult
 }
 
 func (f *fakeAuto) PlameInfo() (bool, string)     { return true, `C:\PLAME\PDT_PLAME.exe` }
@@ -26,6 +27,9 @@ func (f *fakeAuto) OpenLogin(ctx context.Context, j LoginJob) (LoginResult, erro
 	f.mu.Lock()
 	f.logins = append(f.logins, j)
 	f.mu.Unlock()
+	if f.loginBlock != nil {
+		<-f.loginBlock
+	}
 	return f.loginRes, f.err
 }
 func (f *fakeAuto) OpenPlame(ctx context.Context, c Creds) error {
@@ -242,5 +246,27 @@ func TestSaludoAnunciaElLogin(t *testing.T) {
 	w := do(NewServer(&fakeAuto{}, DefaultOrigins), "GET", "/v1/health", okOrigin, "", "")
 	if !strings.Contains(w.Body.String(), `"login":{"browser":"Chrome","supported":true}`) {
 		t.Fatalf("health debe anunciar el login y el navegador: %s", w.Body.String())
+	}
+}
+
+func TestSitioLentoNoDejaAlERPCargando(t *testing.T) {
+	old := loginReplyAfter
+	loginReplyAfter = 80 * time.Millisecond
+	defer func() { loginReplyAfter = old }()
+
+	f := &fakeAuto{loginBlock: make(chan struct{}), loginRes: LoginResult{Submitted: true}}
+	h := NewServer(f, DefaultOrigins)
+	start := time.Now()
+	w := do(h, "POST", "/v1/login/open", okOrigin, "application/json", loginBody)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"reason":"pending"`) || time.Since(start) > 2*time.Second {
+		t.Fatalf("debía responder «pending» sin esperar al sitio: %d %s (%v)", w.Code, w.Body.String(), time.Since(start))
+	}
+	// Mientras la ventana sigue trabajando, otra apertura espera su turno (no se pisan).
+	done := make(chan int, 1)
+	go func() { done <- do(h, "POST", "/v1/login/open", okOrigin, "application/json", loginBody).Code }()
+	time.Sleep(30 * time.Millisecond)
+	close(f.loginBlock)
+	if code := <-done; code != 200 {
+		t.Fatalf("la segunda debía completarse al liberarse la primera, dio %d", code)
 	}
 }
