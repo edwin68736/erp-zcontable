@@ -72,3 +72,4 @@ tmp/
 temp/
 # Auxiliar de escritorio (binarios compilados)
 tools/zcontable-helper/dist/
+tools/zcontable-extension/dist/

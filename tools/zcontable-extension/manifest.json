@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "ZContable Accesos",
+  "version": "1.0.0",
+  "description": "Desde ZContable, abre el facturador de una empresa y rellena su usuario y contraseña. Solo actúa cuando se lo pide el ERP.",
+  "minimum_chrome_version": "108",
+  "permissions": ["storage"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://zcontables.net/*", "https://zcontables.gestionweb.cloud/*", "http://localhost:5174/*", "http://127.0.0.1:5174/*"],
+      "js": ["erp-bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": ["https://zcontables.net/*", "https://zcontables.gestionweb.cloud/*", "http://localhost:5174/*", "http://127.0.0.1:5174/*"],
+      "js": ["fill.js", "filler.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

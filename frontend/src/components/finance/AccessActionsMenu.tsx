@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { SUNAT_TARGETS, type SunatAccessTarget } from '../../utils/sunatSol';
 import { accessSiteUrl, AFP_NET_URL } from '../../utils/accessLinks';
 import { plameBlockedReason } from '../../utils/localHelper';
+import { ACCESS_EXTENSION_DOWNLOAD, accessExtensionAvailable, openLoginViaExtension } from '../../utils/accessExtension';
+import { notify } from '../../utils/notify';
 import type { CompanyAccessCredentialRow } from '../../services/companyAccessCredentials';
 import AccessHandoffModal from './AccessHandoffModal';
 
@@ -39,6 +41,8 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [handoff, setHandoff] = useState<'afp' | 'facturador' | null>(null);
+  /** Sin la extensión «ZContable Accesos», el facturador cae al modal de copiar usuario y contraseña (con una nota para instalarla). */
+  const [noExtension, setNoExtension] = useState(false);
   const company = row.business_name || 'la empresa';
 
   const close = useCallback(() => setOpen(false), []);
@@ -87,6 +91,24 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
     };
   };
 
+  /**
+   * Facturador: con la extensión instalada, abre el sitio y entra solo (rellena usuario y contraseña en su página de acceso). Sin ella,
+   * o si falta el usuario o la contraseña, abre el modal que deja copiarlos a mano.
+   */
+  const openFacturador = async (url: string) => {
+    const usuario = (row.facturador_usuario ?? '').trim();
+    const clave = row.facturador_contrasena ?? '';
+    if (usuario && clave) {
+      if (await accessExtensionAvailable()) {
+        const r = await openLoginViaExtension({ url, usuario, clave });
+        if (r.ok) return;
+        notify.warning('No se pudo abrir con la extensión', 'Se muestra el acceso manual.');
+      }
+      setNoExtension(true);
+    }
+    setHandoff('facturador');
+  };
+
   const plameBlocked = plameBlockedReason(row);
   const hasAfp = Boolean((row.afp_usuario ?? '').trim() || (row.afp_clave ?? '').trim());
   const facturadorUrl = accessSiteUrl(row.facturador_link);
@@ -122,7 +144,7 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
       imageWidth: 350,
       disabled: !facturadorUrl,
       title: facturadorUrl ? 'Abrir el facturador de esta empresa y copiar su usuario y contraseña' : 'Falta el enlace del facturador: complételo con "Editar"',
-      onClick: () => setHandoff('facturador'),
+      onClick: () => void openFacturador(facturadorUrl),
     },
   ];
 
@@ -193,11 +215,25 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
           companyName={company}
           url={facturadorUrl}
           openLabel="Abrir el facturador"
+          hint={
+            noExtension ? (
+              <>
+                Para entrar sin copiar nada, instale la extensión <b>ZContable Accesos</b> (Chrome o Edge):{' '}
+                <a href={ACCESS_EXTENSION_DOWNLOAD} className="font-semibold underline" download>
+                  descargarla
+                </a>
+                .
+              </>
+            ) : null
+          }
           fields={[
             { label: 'Usuario', value: row.facturador_usuario ?? '' },
             { label: 'Contraseña', value: row.facturador_contrasena ?? '', secret: true },
           ]}
-          onClose={() => setHandoff(null)}
+          onClose={() => {
+            setHandoff(null);
+            setNoExtension(false);
+          }}
         />
       ) : null}
     </>

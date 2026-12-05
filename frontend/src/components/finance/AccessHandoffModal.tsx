@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { notify } from '../../utils/notify';
 
@@ -11,6 +11,8 @@ type Props = {
   url: string;
   openLabel: string;
   fields: Field[];
+  /** Nota opcional al pie (p. ej. cómo evitar copiar a mano). */
+  hint?: ReactNode;
   onClose: () => void;
 };
 
@@ -18,7 +20,7 @@ type Props = {
  * Acceso a un sitio que no admite ingreso automático (AFP Net, facturador): abre el sitio en otra pestaña y deja a mano el usuario
  * y la clave guardados de la empresa para copiarlos con un clic.
  */
-export default function AccessHandoffModal({ title, companyName, url, openLabel, fields, onClose }: Props) {
+export default function AccessHandoffModal({ title, companyName, url, openLabel, fields, hint, onClose }: Props) {
   const [shown, setShown] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -102,6 +104,7 @@ export default function AccessHandoffModal({ title, companyName, url, openLabel,
             );
           })}
         </div>
+        {hint ? <p className="m-0 mt-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">{hint}</p> : null}
       </div>
     </div>,
     document.body,
