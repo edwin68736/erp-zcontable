@@ -37,10 +37,12 @@ async function openLogin(msg, sender) {
   if (!url) return { ok: false, reason: 'invalid_url' };
   const usuario = typeof msg.usuario === 'string' ? msg.usuario : '';
   const clave = typeof msg.clave === 'string' ? msg.clave : '';
+  // Algunos sitios (AFP Net) piden además un documento/RUC en el mismo formulario.
+  const documento = typeof msg.documento === 'string' ? msg.documento : '';
   if (!usuario || !clave) return { ok: false, reason: 'missing_data' };
 
   const tab = await chrome.tabs.create({ url: url.toString(), active: true });
-  await chrome.storage.session.set({ [KEY(tab.id)]: { host: url.host, usuario, clave, exp: Date.now() + TTL_MS } });
+  await chrome.storage.session.set({ [KEY(tab.id)]: { host: url.host, usuario, clave, documento, exp: Date.now() + TTL_MS } });
   return { ok: true };
 }
 
@@ -55,7 +57,7 @@ async function take(sender) {
   }
   // Otro sitio (p. ej. una redirección): no se entrega nada y se conserva por si la navegación vuelve al sitio esperado.
   if (safeUrl(sender.url)?.host !== stored.host) return { fill: false };
-  return { fill: true, usuario: stored.usuario, clave: stored.clave };
+  return { fill: true, usuario: stored.usuario, clave: stored.clave, documento: stored.documento || '' };
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

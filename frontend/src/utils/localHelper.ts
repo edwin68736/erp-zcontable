@@ -7,8 +7,6 @@
  */
 
 export const LOCAL_HELPER_URL = 'http://127.0.0.1:47831';
-/** Instalador (el mismo programa): al abrirlo se copia, se inicia con Windows y arranca. */
-export const LOCAL_HELPER_DOWNLOAD = '/downloads/ZContableHelper.exe';
 
 /** PLAME puede tardar ~10 s en abrirse en frío; el auxiliar corta a los 75 s. */
 const OPEN_TIMEOUT_MS = 90_000;

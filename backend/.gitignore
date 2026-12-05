@@ -25,3 +25,6 @@ frontend-react/dist/
 frontend-react/.env
 frontend-react/.env.local
 frontend-react/.env.*.local
+
+# Instalador del auxiliar de Windows que el backend lleva embebido (backend/downloads): SÍ se versiona
+!downloads/ZContableHelper.exe

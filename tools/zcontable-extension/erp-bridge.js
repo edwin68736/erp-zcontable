@@ -2,7 +2,7 @@
 //
 // El ERP habla por window.postMessage; aquí se valida que el mensaje venga de la propia página y se reenvía al fondo.
 //   ERP → ext:  { source: 'zcontable-erp', type: 'ping', id }                          → { source: 'zcontable-ext', type: 'pong', id, version }
-//   ERP → ext:  { source: 'zcontable-erp', type: 'open-login', id, url, usuario, clave } → { source: 'zcontable-ext', type: 'result', id, ok, reason }
+//   ERP → ext:  { source: 'zcontable-erp', type: 'open-login', id, url, usuario, clave, documento? } → { source: 'zcontable-ext', type: 'result', id, ok, reason }
 (() => {
   const VERSION = chrome.runtime.getManifest().version;
 
@@ -20,7 +20,7 @@
     }
     if (d.type === 'open-login') {
       chrome.runtime
-        .sendMessage({ type: 'open-login', url: d.url, usuario: d.usuario, clave: d.clave })
+        .sendMessage({ type: 'open-login', url: d.url, usuario: d.usuario, clave: d.clave, documento: d.documento })
         .then((res) => reply({ type: 'result', id: d.id, ok: Boolean(res && res.ok), reason: res && res.reason }))
         .catch(() => reply({ type: 'result', id: d.id, ok: false, reason: 'extension_error' }));
     }

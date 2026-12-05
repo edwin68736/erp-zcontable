@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { SUNAT_TARGETS, type SunatAccessTarget } from '../../utils/sunatSol';
 import { accessSiteUrl, AFP_NET_URL } from '../../utils/accessLinks';
 import { plameBlockedReason } from '../../utils/localHelper';
-import { ACCESS_EXTENSION_DOWNLOAD, accessExtensionAvailable, openLoginViaExtension } from '../../utils/accessExtension';
+import { accessExtensionAvailable, openLoginViaExtension } from '../../utils/accessExtension';
+import { downloadInstaller, installerUrl } from '../../utils/downloads';
 import { notify } from '../../utils/notify';
 import type { CompanyAccessCredentialRow } from '../../services/companyAccessCredentials';
 import AccessHandoffModal from './AccessHandoffModal';
@@ -16,6 +17,9 @@ type Props = {
   /** Abre PLAME en esta PC con la clave SOL de la empresa (lo hace el auxiliar local; ver utils/localHelper). */
   onOpenPlame: (row: CompanyAccessCredentialRow) => void;
 };
+
+/** Si la persona ya eligió «Entrar a mano» en esta sesión, no se le vuelve a ofrecer instalar la extensión en cada clic. */
+const EXT_PROMPT_DISMISSED = 'zc_access_extension_prompt_dismissed';
 
 const PILL =
   'inline-flex shrink-0 rounded-full bg-white ring-1 ring-slate-200 transition hover:brightness-95 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:grayscale disabled:hover:brightness-100 disabled:hover:shadow-none';
@@ -92,21 +96,43 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
   };
 
   /**
-   * Facturador: con la extensión instalada, abre el sitio y entra solo (rellena usuario y contraseña en su página de acceso). Sin ella,
-   * o si falta el usuario o la contraseña, abre el modal que deja copiarlos a mano.
+   * AFP Net y Facturador: con la extensión «ZContable Accesos» instalada, abre el sitio y entra solo (rellena el formulario de acceso).
+   * Sin ella ofrece instalarla (se descarga del propio ERP); en todo caso, o si faltan datos, abre el modal que deja copiarlos a mano.
    */
-  const openFacturador = async (url: string) => {
-    const usuario = (row.facturador_usuario ?? '').trim();
-    const clave = row.facturador_contrasena ?? '';
-    if (usuario && clave) {
+  const openWithExtension = async (kind: 'afp' | 'facturador', login: { url: string; usuario: string; clave: string; documento?: string }) => {
+    if (login.usuario.trim() && login.clave) {
       if (await accessExtensionAvailable()) {
-        const r = await openLoginViaExtension({ url, usuario, clave });
+        const r = await openLoginViaExtension({ ...login, usuario: login.usuario.trim() });
         if (r.ok) return;
         notify.warning('No se pudo abrir con la extensión', 'Se muestra el acceso manual.');
+      } else {
+        let dismissed = false;
+        try {
+          dismissed = window.sessionStorage.getItem(EXT_PROMPT_DISMISSED) === '1';
+        } catch {
+          /* sin almacenamiento: se pregunta siempre */
+        }
+        if (!dismissed) {
+          const install = await notify.confirm({
+            title: 'Instale la extensión de ZContable',
+            message:
+              'Con la extensión «ZContable Accesos», este botón abre el sitio y entra solo, sin copiar usuario ni contraseña.\n\nSe instala una sola vez: 1) descargue y descomprima el archivo; 2) abra chrome://extensions (o edge://extensions) y active «Modo de desarrollador»; 3) pulse «Cargar descomprimida» y elija la carpeta.',
+            confirmLabel: 'Descargar la extensión',
+            cancelLabel: 'Entrar a mano',
+            icon: 'info',
+          });
+          if (install) downloadInstaller('ZContableAccesos.zip');
+          else
+            try {
+              window.sessionStorage.setItem(EXT_PROMPT_DISMISSED, '1');
+            } catch {
+              /* nada */
+            }
+        }
       }
       setNoExtension(true);
     }
-    setHandoff('facturador');
+    setHandoff(kind);
   };
 
   const plameBlocked = plameBlockedReason(row);
@@ -134,8 +160,8 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
       image: '/icons/acceso-afp.svg',
       imageWidth: 300,
       disabled: false,
-      title: hasAfp ? 'Abrir AFP Net y copiar el usuario y la clave de esta empresa' : 'Abrir AFP Net (esta empresa no tiene usuario ni clave AFP cargados)',
-      onClick: () => setHandoff('afp'),
+      title: hasAfp ? 'Abrir AFP Net y entrar con el RUC, usuario y clave de esta empresa (el captcha lo escribe usted)' : 'Abrir AFP Net (esta empresa no tiene usuario ni clave AFP cargados)',
+      onClick: () => void openWithExtension('afp', { url: AFP_NET_URL, usuario: row.afp_usuario ?? '', clave: row.afp_clave ?? '', documento: (row.ruc ?? '').trim() }),
     },
     {
       key: 'facturador',
@@ -143,10 +169,20 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
       image: '/icons/acceso-facturador.svg',
       imageWidth: 350,
       disabled: !facturadorUrl,
-      title: facturadorUrl ? 'Abrir el facturador de esta empresa y copiar su usuario y contraseña' : 'Falta el enlace del facturador: complételo con "Editar"',
-      onClick: () => void openFacturador(facturadorUrl),
+      title: facturadorUrl ? 'Abrir el facturador de esta empresa y entrar con su usuario y contraseña' : 'Falta el enlace del facturador: complételo con "Editar"',
+      onClick: () => void openWithExtension('facturador', { url: facturadorUrl, usuario: row.facturador_usuario ?? '', clave: row.facturador_contrasena ?? '' }),
     },
   ];
+
+  const extensionHint = noExtension ? (
+    <>
+      Para entrar sin copiar nada, instale la extensión <b>ZContable Accesos</b> (Chrome o Edge):{' '}
+      <a href={installerUrl('ZContableAccesos.zip')} className="font-semibold underline" download>
+        descargarla
+      </a>
+      .
+    </>
+  ) : null;
 
   return (
     <>
@@ -202,11 +238,16 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
           companyName={company}
           url={AFP_NET_URL}
           openLabel="Abrir AFP Net"
+          hint={extensionHint}
           fields={[
+            { label: 'RUC', value: (row.ruc ?? '').trim() },
             { label: 'Usuario', value: row.afp_usuario ?? '' },
             { label: 'Clave', value: row.afp_clave ?? '', secret: true },
           ]}
-          onClose={() => setHandoff(null)}
+          onClose={() => {
+            setHandoff(null);
+            setNoExtension(false);
+          }}
         />
       ) : null}
       {handoff === 'facturador' && facturadorUrl ? (
@@ -215,17 +256,7 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpen
           companyName={company}
           url={facturadorUrl}
           openLabel="Abrir el facturador"
-          hint={
-            noExtension ? (
-              <>
-                Para entrar sin copiar nada, instale la extensión <b>ZContable Accesos</b> (Chrome o Edge):{' '}
-                <a href={ACCESS_EXTENSION_DOWNLOAD} className="font-semibold underline" download>
-                  descargarla
-                </a>
-                .
-              </>
-            ) : null
-          }
+          hint={extensionHint}
           fields={[
             { label: 'Usuario', value: row.facturador_usuario ?? '' },
             { label: 'Contraseña', value: row.facturador_contrasena ?? '', secret: true },

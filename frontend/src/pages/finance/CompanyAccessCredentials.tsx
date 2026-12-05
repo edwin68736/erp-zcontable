@@ -25,7 +25,8 @@ import {
 import PageHeading from '../../components/ui/PageHeading';
 import Alert from '../../components/ui/Alert';
 import { notify } from '../../utils/notify';
-import { LOCAL_HELPER_DOWNLOAD, LocalHelperError, openPlame, plameBlockedReason } from '../../utils/localHelper';
+import { LocalHelperError, openPlame, plameBlockedReason } from '../../utils/localHelper';
+import { downloadInstaller } from '../../utils/downloads';
 
 /** Mostrar las columnas Usuario SOL y Clave SOL en la lista (ocultas a propósito; ver showSolColumns). */
 const SHOW_SOL_COLUMNS = false;
@@ -365,7 +366,7 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
           cancelLabel: 'Cerrar',
           icon: 'info',
         });
-        if (download) window.open(LOCAL_HELPER_DOWNLOAD, '_blank', 'noopener');
+        if (download) downloadInstaller('ZContableHelper.exe');
       } else if (err.code === 'plame_not_installed') {
         notify.warning('PLAME no está instalado', 'No se encontró PDT_PLAME.exe en esta PC. Instale el PDT PLAME de SUNAT y vuelva a intentar.');
       } else {

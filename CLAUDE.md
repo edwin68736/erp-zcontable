@@ -64,6 +64,17 @@ Este proyecto tiene DOS formas de desplegar, con mecanismos distintos. No mezcla
   decidir si se autoriza el push a `main`.
 
 
+## Instaladores que el ERP ofrece (extensión del navegador y auxiliar de Windows)
+
+Dos piezas viven fuera del navegador y el ERP las ofrece para descargar desde el propio backend (`GET /api/downloads/:name`, público,
+lista cerrada, embebidas con `go:embed` en `backend/downloads/`, así que viajan con cualquier despliegue sin pasos extra):
+
+- `tools/zcontable-extension` → `ZContableAccesos.zip`: extensión de Chrome/Edge; el botón Facturador y AFP Net de Claves SOL entran solos.
+- `tools/zcontable-helper` → `ZContableHelper.exe`: auxiliar de Windows; el botón PLAME abre PLAME y escribe la clave SOL.
+
+Si cambias su código: correr su `build.ps1` (deja el archivo en `backend/downloads/`) y **commitear ese archivo**. Si no, el ERP seguirá
+ofreciendo la versión vieja. La extensión se prueba con `node tools/zcontable-extension/test/e2e.mjs` (Edge real); ver sus README.
+
 ## Frontend: avisos tras una acción
 
 Toda acción (guardar, eliminar, aprobar, subir, exportar…) avisa con una alerta centrada vía `notify.*`

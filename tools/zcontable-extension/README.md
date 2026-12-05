@@ -1,14 +1,19 @@
 # ZContable Accesos (extensión de Chrome y Edge)
 
-Desde *Claves SOL* → «Accesos ▾» → **Facturador**: abre el sitio del facturador de la empresa **y entra solo** (rellena el usuario y
-la contraseña en su página de acceso). Sin la extensión, ese botón abre el modal de siempre para copiar los datos a mano.
+Desde *Claves SOL* → «Accesos ▾» → **Facturador** o **AFP Net**: abre el sitio **y entra solo** (rellena el formulario de acceso).
+Sin la extensión, esos botones ofrecen instalarla (se descarga del propio ERP) y abren el modal de siempre para copiar los datos a mano.
+
+- **Facturador**: usuario y contraseña; envía el formulario.
+- **AFP Net**: RUC, usuario y clave; el sitio pide además un captcha de imagen, así que **no envía**: deja el cursor en el captcha y la
+  persona lo escribe y pulsa «Ingresar».
 
 Un sitio web no puede escribir dentro de otro (son dominios distintos); por eso hace falta una extensión, que sí ve el formulario
 real de la página. Es la contraparte de `tools/zcontable-helper` (que abre PLAME, una aplicación de escritorio).
 
 ## Instalar (una vez por navegador)
 
-Mientras no esté en la tienda de extensiones:
+El ERP la ofrece sola: al pulsar Facturador o AFP Net sin la extensión sale el aviso «Instale la extensión de ZContable» con el botón
+**Descargar la extensión** (`/api/downloads/ZContableAccesos.zip`, servido por el propio backend). Mientras no esté en la tienda:
 
 1. Descomprimir `ZContableAccesos.zip` en una carpeta fija (no se puede borrar después).
 2. Chrome: `chrome://extensions` · Edge: `edge://extensions` → activar **Modo de desarrollador** → **Cargar descomprimida** → elegir la carpeta.
@@ -51,8 +56,12 @@ Abre Edge (o `CHROME_PATH`) con la extensión cargada, simula el ERP y varios fa
 Tukifac, con captcha, con otro campo, que se dibuja tarde, sin formulario, con dos contraseñas, con redirección) y comprueba qué se
 rellena, qué se envía y qué **no**. Nota: Chrome 137+ ya no permite cargar extensiones por línea de comandos; Edge sí (mismo motor).
 
-## Empaquetar
+## Empaquetar y publicar con el ERP
 
 ```powershell
-./build.ps1    # dist/ZContableAccesos.zip + copia en frontend/public/downloads/
+./build.ps1    # dist/ZContableAccesos.zip + copia en backend/downloads/
 ```
+
+El backend lleva el .zip **dentro** (`go:embed` en `backend/downloads`), así que viaja con cualquier despliegue (pruebas y producción) sin
+pasos extra. Tras cambiar la extensión: correr `build.ps1` y **commitear `backend/downloads/ZContableAccesos.zip`** (y subir `version` en
+`manifest.json`).

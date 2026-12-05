@@ -7,6 +7,7 @@
   const TEXT_TYPES = new Set(['', 'text', 'email', 'tel', 'number', 'url']);
   const USER_HINT = /user|usuario|email|correo|mail|login|logon|ruc|dni|cuenta|account|identif/i;
   const NOT_USER = /captcha|verif|otp|token|search|buscar/i;
+  const DOC_HINT = /ruc|documento|document|dni|empresa|identif/i;
   const CAPTCHA_SELECTOR =
     'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]';
 
@@ -93,10 +94,25 @@
     setValue(form.user, creds.usuario);
     setValue(form.password, creds.clave);
 
+    // Documento/RUC aparte (AFP Net): se escribe en el campo que se llama así; lo que quede vacío lo completa la persona.
+    let extras = form.extras;
+    if (creds.documento) {
+      const target = extras.find((el) => DOC_HINT.test(hintOf(el))) || extras.find((el) => !NOT_USER.test(hintOf(el)));
+      if (target) {
+        setValue(target, creds.documento);
+        extras = extras.filter((el) => el !== target);
+      }
+    }
+
     if (beforeSubmit) await beforeSubmit();
 
+    if (extras.length > 0) {
+      // Lo que falta (casi siempre el texto de un captcha de imagen) lo escribe la persona: se le deja el cursor ahí.
+      const pending = extras.find((el) => /captcha/i.test(hintOf(el))) || extras[0];
+      pending.focus();
+      return { filled: true, submitted: false, reason: /captcha/i.test(hintOf(pending)) ? 'captcha' : 'extra_fields' };
+    }
     if (form.captcha) return { filled: true, submitted: false, reason: 'captcha' };
-    if (form.extras.length > 0) return { filled: true, submitted: false, reason: 'extra_fields' };
 
     await new Promise((r) => setTimeout(r, 150)); // deja que la página reaccione a lo escrito
     const btn = findSubmit(form);

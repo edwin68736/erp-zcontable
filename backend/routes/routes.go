@@ -55,6 +55,9 @@ func Setup(app *fiber.App) {
 	app.Get("/api/login/challenge/:id", deviceCtrl.ChallengeStatusAPI)
 	app.Post("/api/login/complete", deviceCtrl.CompleteAPI)
 
+	// Instaladores que viajan con la aplicación (auxiliar de Windows y extensión del navegador). Públicos: se piden desde un enlace.
+	app.Get("/api/downloads/:name", controllers.DownloadFile)
+
 	api := app.Group("/api", middleware.JWTProtected())
 	api.Get("/dashboard", middleware.RequirePermission(rbac.DashboardView), dashboardCtrl.HomeAPI)
 	api.Get("/dashboard/overview", middleware.RequirePermission(rbac.DashboardView), dashboardCtrl.OverviewAPI)

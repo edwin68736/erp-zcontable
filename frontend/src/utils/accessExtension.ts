@@ -7,9 +7,6 @@
  * ninguna dirección web ni salen del navegador.
  */
 
-/** Paquete para instalarla (ver tools/zcontable-extension/README.md). */
-export const ACCESS_EXTENSION_DOWNLOAD = '/downloads/ZContableAccesos.zip';
-
 const PING_TIMEOUT_MS = 700;
 const OPEN_TIMEOUT_MS = 5_000;
 
@@ -45,11 +42,11 @@ export async function accessExtensionAvailable(): Promise<boolean> {
 }
 
 /**
- * Pide a la extensión abrir `url` en una pestaña nueva y entrar con el usuario y la contraseña. `ok` indica que la pestaña se abrió;
+ * Pide a la extensión abrir `url` en una pestaña nueva y entrar con el usuario y la contraseña (y el documento/RUC, si el sitio lo pide aparte). `ok` indica que la pestaña se abrió;
  * lo que pase en la página (captcha, clave rechazada) lo ve la persona allí.
  */
-export async function openLoginViaExtension(p: { url: string; usuario: string; clave: string }): Promise<{ ok: boolean; reason?: string }> {
-  const r = await ask({ type: 'open-login', url: p.url, usuario: p.usuario, clave: p.clave }, OPEN_TIMEOUT_MS);
+export async function openLoginViaExtension(p: { url: string; usuario: string; clave: string; documento?: string }): Promise<{ ok: boolean; reason?: string }> {
+  const r = await ask({ type: 'open-login', url: p.url, usuario: p.usuario, clave: p.clave, documento: p.documento }, OPEN_TIMEOUT_MS);
   if (!r) return { ok: false, reason: 'no_response' };
   return { ok: Boolean(r.ok), reason: r.reason };
 }

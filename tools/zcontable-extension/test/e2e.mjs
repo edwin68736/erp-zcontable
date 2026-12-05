@@ -56,6 +56,8 @@ const facServer = http.createServer((req, res) => {
     switch (req.url) {
       case '/tuki':
         return html(loginForm());
+      case '/afp': // HTML del formulario público de AFP Net: RUC + usuario + clave + captcha de imagen
+        return html(fs.readFileSync(path.join(here, 'fixtures', 'afpnet-login.html'), 'utf8'));
       case '/tuki-real': // HTML del formulario público de Tukifac (con su botón de «mostrar contraseña» antes del de entrar)
         return html(fs.readFileSync(path.join(here, 'fixtures', 'tukifac-login-form.html'), 'utf8'));
       case '/captcha':
@@ -152,13 +154,13 @@ const erpCall = (msg) =>
     setTimeout(() => { window.removeEventListener('message', on); resolve(null); }, 3000);
   })`);
 
-const open = (route) => erpCall({ type: 'open-login', url: `http://localhost:${FAC_PORT}${route}`, usuario: USER, clave: PASS });
+const open = (route, documento) => erpCall({ type: 'open-login', url: `http://localhost:${FAC_PORT}${route}`, usuario: USER, clave: PASS, documento });
 
 /** Abre el sitio con la extensión, espera y devuelve los valores de los campos de la pestaña nueva. */
-async function scenario(route, readExpr, waitMs = 3500) {
+async function scenario(route, readExpr, waitMs = 3500, documento) {
   const isFac = (t) => t.url.startsWith(`http://localhost:${FAC_PORT}`) || t.url.startsWith(`http://127.0.0.1:${FAC_PORT}`);
   const before = new Set((await targets()).map((t) => t.id));
-  const r = await open(route);
+  const r = await open(route, documento);
   await sleep(waitMs);
   const tab = (await targets()).find((t) => !before.has(t.id) && isFac(t));
   let state = null;
@@ -195,6 +197,16 @@ try {
   ok(posts.length === 1 && posts[0].url === '/tuki-real', 'pulsa «entrar» y no el botón de mostrar contraseña');
   const pr = new URLSearchParams(posts[0]?.body || '');
   ok(pr.get('email') === USER && pr.get('password') === PASS, 'usuario y contraseña llegan exactos');
+
+  console.log('\nFormulario REAL de AFP Net (RUC + usuario + clave + captcha de imagen)');
+  posts.length = 0;
+  const afpRead = `JSON.stringify([...document.querySelectorAll('input')].filter(i=>!['hidden','checkbox'].includes(i.type)).map(i=>[i.name||i.id,i.value]).concat([['_activo', document.activeElement && document.activeElement.id]]))`;
+  s = await scenario('/afp', afpRead, 3500, '20610043098');
+  ok(val(s.state, 'NumeroDocumento') === '20610043098', 'escribe el RUC en su campo');
+  ok(val(s.state, 'NombreUsuario') === USER, 'el usuario va al campo de usuario (no al del RUC)');
+  ok(val(s.state, 'Contrasenia') === PASS, 'escribe la clave');
+  ok(val(s.state, 'Captcha') === '' && posts.length === 0, 'NO envía y no inventa el captcha');
+  ok(val(s.state, '_activo') === 'Captcha', 'deja el cursor en el captcha para que la persona lo escriba');
 
   console.log('\nCon captcha');
   posts.length = 0;

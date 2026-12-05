@@ -6,7 +6,8 @@ puede: abrir aplicaciones de escritorio y escribir en ellas. Hoy hace una cosa: 
 
 ## Cómo se usa
 
-1. Una sola vez por PC: descargar `ZContableHelper.exe` (el ERP lo ofrece al pulsar PLAME si no lo encuentra) y abrirlo. Se
+1. Una sola vez por PC: descargar `ZContableHelper.exe` (el ERP lo ofrece al pulsar PLAME si no lo encuentra, desde
+   `/api/downloads/ZContableHelper.exe`, servido por el propio backend) y abrirlo. Se
    copia a `%LOCALAPPDATA%\ZContableHelper`, se registra para iniciar con Windows (clave `HKCU\...\Run`, **sin administrador**) y
    arranca. Windows SmartScreen puede avisar porque el programa no está firmado: «Más información → Ejecutar de todos modos».
 2. En *Claves SOL* → «Accesos ▾» → **PLAME**: el auxiliar abre PLAME (o reutiliza la ventana), salta la bienvenida, escribe los
@@ -49,8 +50,11 @@ no pulsa «Acceder»).
 ## Compilar
 
 ```powershell
-./build.ps1    # vet + pruebas + compila + copia a frontend/public/downloads/ZContableHelper.exe
+./build.ps1    # vet + pruebas + compila + copia a backend/downloads/ZContableHelper.exe
 ```
+
+El backend lleva el .exe **dentro** (`go:embed` en `backend/downloads`), así que viaja con cualquier despliegue sin pasos extra. Tras
+cambiar el auxiliar: correr `build.ps1` y **commitear `backend/downloads/ZContableHelper.exe`** (`.gitignore` lo permite aunque ignore `*.exe`).
 
 ## Límites conocidos
 

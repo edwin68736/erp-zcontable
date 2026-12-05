@@ -1,0 +1,79 @@
+<!doctype html><meta charset="utf-8"><title>AFP Net (fixture)</title>
+<style>.tab-pane{display:none}.tab-pane.active{display:block}</style>
+<div class="tab-content">
+<div class="tab-pane fade show active container">
+<form class="form" method="post" id="frm-inicio-sesion" action="/afp-login">
+        <div class="tab-pane fade show active container" id="login-empleador" role="tabpanel" aria-labelledby="login-empleador">
+            <div class="row justify-content-center">
+                <div class="col-md-12">
+                    <input type="hidden" data-val="true" data-val-required="The TipoUsuario field is required." id="TipoUsuario" name="TipoUsuario" value="2" />
+                    <div class="form-group text-left mb-1">
+                        <input type="text" class="form-control mb-2 integer input-login-v2" aria-describedby="NumeroDocumento" placeholder="RUC" autocomplete="off" maxlength="11" data-val="true" data-val-length="El n&#xFA;mero de documento tiene una longitud incorrecta." data-val-length-max="20" data-val-length-min="6" data-val-required="El n&#xFA;mero de documento es obligatorio." id="NumeroDocumento" name="NumeroDocumento" value="">
+                    </div>
+                    <div class="form-group text-left mb-1">
+                        <input type="text" class="form-control mb-2 login-afiliado-numdoc input-login-v2" aria-describedby="NumeroDocumento" placeholder="ADM**** / EMP****" autocomplete="off" data-val="true" data-val-length="El nombre de usuario tiene una longitud incorrecta." data-val-length-max="16" data-val-length-min="6" data-val-regex="El nombre de usuario debe estar formado por n&#xFA;meros y letras." data-val-regex-pattern="^[0-9a-zA-Z&#xF1;&#xD1;]&#x2B;$" data-val-required="El nombre de usuario es obligatorio." id="NombreUsuario" maxlength="16" name="NombreUsuario" value="">
+                    </div>
+                    <div class="form-group text-left mb-3 mt-1">
+                        <input type="hidden" id="Fantasma" name="Fantasma" value="" />
+                        <div class="input-group input-group-password">
+                            <input type="password" id="Contrasenia" class="form-control txtpassword input-login-v2" placeholder="Contraseña" autocomplete="off" minlength="6" maxlength="64" required data-val="true" data-val-length="La contrase&#xF1;a debe tener entre 6 y 64 caracteres." data-val-length-max="64" data-val-length-min="6" data-val-regex="Credenciales ingresadas inv&#xE1;lidas." data-val-regex-pattern="(^\d{6}$)|(^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!#$%&amp;*@^()_&#x2B;\-=])[A-Za-z\d!#$%&amp;*@^()_&#x2B;\-=]{8,64}$)" data-val-required="La contrase&#xF1;a es obligatoria." name="Contrasenia" />
+                            <div class="input-group-append">
+                                <button class="btn btn-toggle-password" type="button" id="togglePassword" tabindex="-1" aria-label="Mostrar contraseña">
+                                    <svg id="iconEye" xmlns="https://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                        <circle cx="12" cy="12" r="3"></circle>
+                                    </svg>
+                                    <svg id="iconEyeOff" style="display:none;" xmlns="https://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                                        <line x1="1" y1="1" x2="23" y2="23"></line>
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-group text-left mb-1 d-flex align-items-center">
+                        <img id="CaptchaImg" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="height:50px; flex-shrink:0; padding:2px 0 4px 0; margin-right:8px;">
+                        <input type="text" id="Captcha" name="Captcha"
+                               class="form-control alfanumeric input-login-v2" style="flex:1;"
+                               autocomplete="off" maxlength="6"
+                               onkeyup="this.value=this.value.toUpperCase();"
+                               placeholder="Texto de la imagen">
+                        <input id="CaptchaValidate" name="CaptchaValidate" type="hidden" value="GUID">
+                    </div>
+                    <!--Button visible solo en pantallas grandes-->
+                    <div class="row d-none d-sm-none d-lg-block d-xl-block">
+                        <div class="col-md-12 mx-0 px-0 mt-2 text-center">
+                            <button type="submit" class="mt-1 btn btn-sm btn-primary btn-login-v2" id="btn-ingresar" style="width:calc(100% - 3rem);">Ingresar</button>
+                        </div>
+                    </div>
+                    <!--Button visible solo en pantallas pequeñas-->
+                    <div class="row d-block d-sm-block d-lg-none d-xl-none">
+                        <div class="col-md-12 mx-0 px-0 mt-2 text-center">
+                            <button type="submit" class="mt-1 btn btn-sm btn-primary btn-login-v2" id="btn-ingresar" style="width:calc(100% - 3rem);">Ingresar</button>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-12 d-flex align-items-center justify-content-center flex-wrap mt-2 enlaces-recuperacion">
+                            <button type="button" class="btn btn-link-v2 text-blue p-0" id="btn-recuperar-contrasenia" style="text-transform:none !important;">
+                                ¿Olvidaste tu contraseña?
+                            </button>
+                            <span class="mx-2 text-muted separator-pipe" aria-hidden="true">|</span>
+                            <button type="button" class="btn btn-link-v2 text-blue p-0" id="btn-recuperar-contrasenia-restore" style="text-transform:none !important;">
+                                ¿Tu usuario se bloqueó?
+                            </button>
+                        </div>
+                        <div class="col-12 d-flex justify-content-center mt-1">
+                            <button type="button" class="btn btn-link-v2 text-blue p-0" id="btn-actualizar-datos-adm" style="text-transform:none !important;">
+                                Actualizar datos del Usuario ADM
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    <input name="__RequestVerificationToken" type="hidden" value="TOKEN" /></form>
+</div>
+<div class="tab-pane">
+<form action="/Afiliado/IniciarSesion" method="get" id="form-login-afiliado"></form>
+</div>
+</div>
