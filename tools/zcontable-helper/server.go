@@ -74,6 +74,25 @@ func NormalizeSol(user, pass string) (string, string) {
 	return string(u), string(p)
 }
 
+// rucCheckDigitOK aplica el módulo 11 de SUNAT (pesos 5,4,3,2,7,6,5,4,3,2 sobre los 10 primeros dígitos).
+func rucCheckDigitOK(ruc string) bool {
+	if len(ruc) != 11 {
+		return false
+	}
+	weights := [10]int{5, 4, 3, 2, 7, 6, 5, 4, 3, 2}
+	sum := 0
+	for i, w := range weights {
+		sum += int(ruc[i]-'0') * w
+	}
+	check := 11 - sum%11
+	if check == 10 {
+		check = 0
+	} else if check == 11 {
+		check = 1
+	}
+	return int(ruc[10]-'0') == check
+}
+
 func hasControl(s string) bool {
 	for _, r := range s {
 		if unicode.IsControl(r) {
@@ -88,6 +107,10 @@ func ValidateCreds(ruc, user, pass string) (Creds, *HelperError) {
 	ruc = strings.TrimSpace(ruc)
 	if !reRUC.MatchString(ruc) {
 		return Creds{}, herr(http.StatusBadRequest, "invalid_data", "El RUC debe tener 11 dígitos.")
+	}
+	// PLAME valida el dígito verificador al salir del campo y, si no cuadra, abre un aviso que deja la pantalla bloqueada.
+	if !rucCheckDigitOK(ruc) {
+		return Creds{}, herr(http.StatusBadRequest, "invalid_ruc", "El RUC de la empresa no es válido (el dígito verificador no cuadra): corríjalo con \"Editar\".")
 	}
 	if hasControl(user) || hasControl(pass) {
 		return Creds{}, herr(http.StatusBadRequest, "invalid_data", "El usuario o la clave SOL tienen caracteres no válidos.")

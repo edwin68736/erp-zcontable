@@ -47,7 +47,7 @@ func do(h http.Handler, method, path, origin, ctype, body string) *httptest.Resp
 	return w
 }
 
-const goodBody = `{"ruc":"20123456789","usuario":"abc12345","clave":"Secreta123"}`
+const goodBody = `{"ruc":"20100070970","usuario":"abc12345","clave":"Secreta123"}`
 
 func TestNormalizaComoSUNAT(t *testing.T) {
 	u, p := NormalizeSol("  abcdefghij ", " 1234567890123456 ")
@@ -64,18 +64,18 @@ func TestValidacion(t *testing.T) {
 	cases := []struct{ ruc, u, p, why string }{
 		{"123", "U", "P", "ruc corto"},
 		{"2012345678a", "U", "P", "ruc con letra"},
-		{"20123456789", "", "P", "sin usuario"},
-		{"20123456789", "U", "  ", "sin clave"},
-		{"20123456789", "U\n", "P", "usuario con salto de línea"},
-		{"20123456789", "U", "P\x00", "clave con carácter de control"},
+		{"20100070970", "", "P", "sin usuario"},
+		{"20100070970", "U", "  ", "sin clave"},
+		{"20100070970", "U\n", "P", "usuario con salto de línea"},
+		{"20100070970", "U", "P\x00", "clave con carácter de control"},
 	}
 	for _, c := range cases {
 		if _, e := ValidateCreds(c.ruc, c.u, c.p); e == nil || e.Status != 400 {
 			t.Errorf("%s: debía rechazarse con 400, dio %v", c.why, e)
 		}
 	}
-	got, e := ValidateCreds(" 20123456789 ", "abc12345x", "Secreta123")
-	if e != nil || got.RUC != "20123456789" || got.User != "ABC12345" || got.Pass != "Secreta123" {
+	got, e := ValidateCreds(" 20100070970 ", "abc12345x", "Secreta123")
+	if e != nil || got.RUC != "20100070970" || got.User != "ABC12345" || got.Pass != "Secreta123" {
 		t.Fatalf("válido mal procesado: %+v %v", got, e)
 	}
 }
@@ -135,7 +135,7 @@ func TestAbrirPlame(t *testing.T) {
 	if w.Code != 200 || len(f.got) != 1 {
 		t.Fatalf("debió abrir: %d %s", w.Code, w.Body.String())
 	}
-	if f.got[0] != (Creds{RUC: "20123456789", User: "ABC12345", Pass: "Secreta123"}) {
+	if f.got[0] != (Creds{RUC: "20100070970", User: "ABC12345", Pass: "Secreta123"}) {
 		t.Fatalf("credenciales recibidas: %+v", f.got[0])
 	}
 

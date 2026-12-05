@@ -268,11 +268,11 @@ func classify(rc rect) screenState {
 
 func click(x, y int32) {
 	pSetCursorPos.Call(uintptr(x), uintptr(y))
-	time.Sleep(90 * time.Millisecond)
+	time.Sleep(25 * time.Millisecond)
 	pMouseEvent.Call(2, 0, 0, 0, 0) // izquierdo abajo
-	time.Sleep(45 * time.Millisecond)
+	time.Sleep(15 * time.Millisecond)
 	pMouseEvent.Call(4, 0, 0, 0, 0) // izquierdo arriba
-	time.Sleep(120 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 }
 
 func sendKey(vk, scan uint16, flags uint32) {
@@ -283,7 +283,7 @@ func sendKey(vk, scan uint16, flags uint32) {
 func tap(vk uint16) {
 	sendKey(vk, 0, 0)
 	sendKey(vk, 0, 2)
-	time.Sleep(70 * time.Millisecond)
+	time.Sleep(25 * time.Millisecond)
 }
 
 func selectAllAndDelete() {
@@ -291,16 +291,26 @@ func selectAllAndDelete() {
 	sendKey(0x41, 0, 0) // A
 	sendKey(0x41, 0, 2)
 	sendKey(0x11, 0, 2)
-	time.Sleep(80 * time.Millisecond)
+	time.Sleep(25 * time.Millisecond)
 	tap(0x2E) // Supr
 }
 
+// typeText escribe todo el texto en una sola orden al sistema (todas las teclas juntas): el campo lo recibe de golpe y no se ve
+// «escribir» letra por letra. No usa el portapapeles: la clave quedaría en su historial.
 func typeText(s string) {
-	for _, u := range utf16.Encode([]rune(s)) {
-		sendKey(0, u, 4)   // KEYEVENTF_UNICODE
-		sendKey(0, u, 4|2) // ...|KEYUP
-		time.Sleep(28 * time.Millisecond)
+	units := utf16.Encode([]rune(s))
+	if len(units) == 0 {
+		return
 	}
+	in := make([]keyInput, 0, len(units)*2)
+	for _, u := range units {
+		in = append(in,
+			keyInput{typ: 1, scan: u, flags: 4},     // KEYEVENTF_UNICODE
+			keyInput{typ: 1, scan: u, flags: 4 | 2}, // ...|KEYUP
+		)
+	}
+	pSendInput.Call(uintptr(len(in)), uintptr(unsafe.Pointer(&in[0])), unsafe.Sizeof(in[0]))
+	time.Sleep(40 * time.Millisecond)
 }
 
 // --- apertura ---
