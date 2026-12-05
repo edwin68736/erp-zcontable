@@ -25,6 +25,7 @@ import {
 import PageHeading from '../../components/ui/PageHeading';
 import Alert from '../../components/ui/Alert';
 import { notify } from '../../utils/notify';
+import { LOCAL_HELPER_DOWNLOAD, LocalHelperError, openPlame, plameBlockedReason } from '../../utils/localHelper';
 
 /** Mostrar las columnas Usuario SOL y Clave SOL en la lista (ocultas a propósito; ver showSolColumns). */
 const SHOW_SOL_COLUMNS = false;
@@ -331,6 +332,48 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
       return;
     }
     setSunatModal({ row, target });
+  };
+
+  /**
+   * PLAME es una aplicación de escritorio: el navegador no puede abrirla, así que se lo pide al auxiliar de ZContable instalado en
+   * esta PC (utils/localHelper), que la abre, escribe RUC, usuario y clave SOL y pulsa «Acceder».
+   */
+  const plameOpening = useRef(false);
+  const handleOpenPlame = async (row: CompanyAccessCredentialRow) => {
+    const name = row.business_name || 'La empresa';
+    const blocked = plameBlockedReason(row);
+    if (blocked) {
+      notify.warning('No se puede abrir PLAME', `${name}: ${blocked}.`);
+      return;
+    }
+    if (plameOpening.current) return;
+    plameOpening.current = true;
+    const loading = notify.loading('Abriendo PLAME…', 'No use el teclado ni el mouse hasta que termine.');
+    try {
+      await openPlame({ ruc: row.ruc, usuario: row.sol_usuario, clave: row.sol_clave });
+      loading.close();
+      void notify.success('PLAME abierto', name);
+    } catch (e) {
+      loading.close();
+      const err = e as LocalHelperError;
+      if (err.code === 'unreachable') {
+        const download = await notify.confirm({
+          title: 'Falta el auxiliar de ZContable',
+          message:
+            'Para abrir PLAME desde aquí hay que instalar una sola vez el auxiliar de ZContable en esta PC (y tener PLAME instalado).\n\nSi ya lo instaló y no responde, permita el acceso a la red local si el navegador lo pregunta y reinícielo desde el menú Inicio.',
+          confirmLabel: 'Descargar el auxiliar',
+          cancelLabel: 'Cerrar',
+          icon: 'info',
+        });
+        if (download) window.open(LOCAL_HELPER_DOWNLOAD, '_blank', 'noopener');
+      } else if (err.code === 'plame_not_installed') {
+        notify.warning('PLAME no está instalado', 'No se encontró PDT_PLAME.exe en esta PC. Instale el PDT PLAME de SUNAT y vuelva a intentar.');
+      } else {
+        notify.error('No se pudo abrir PLAME', err.message || 'Inténtelo de nuevo.');
+      }
+    } finally {
+      plameOpening.current = false;
+    }
   };
 
   const setBusy = (id: number, kind: 'validate' | 'generate' | null) =>
@@ -884,7 +927,7 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
                     <td className={`${TD} text-center`}>{row.supervisor_username || '—'}</td>
                     <td className="px-2 py-2 text-xs border-b border-slate-100/90 align-top whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1">
-                        <AccessActionsMenu row={row} solMissing={solMissing(row)} onOpenSunat={handleOpenSunat} />
+                        <AccessActionsMenu row={row} solMissing={solMissing(row)} onOpenSunat={handleOpenSunat} onOpenPlame={(r) => void handleOpenPlame(r)} />
                         {(() => {
                           const missing = solMissing(row);
                           const busy = apiBusy[row.company_id];

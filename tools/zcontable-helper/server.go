@@ -1,0 +1,226 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+// Version del auxiliar; el ERP la muestra al diagnosticar.
+const Version = "1.0.0"
+
+// Largos que admite el formulario de SUNAT (igual que browserSolInput del backend): usuario 8, clave 12.
+const (
+	solUserMaxLen = 8
+	solPassMaxLen = 12
+)
+
+// Creds son los datos que el ERP manda para abrir PLAME con la clave SOL de una empresa.
+type Creds struct {
+	RUC  string
+	User string
+	Pass string
+}
+
+// HelperError es un fallo que se le explica al usuario del ERP (código estable + mensaje en español).
+type HelperError struct {
+	Code    string
+	Message string
+	Status  int
+}
+
+func (e *HelperError) Error() string { return e.Message }
+
+func herr(status int, code, msg string) *HelperError {
+	return &HelperError{Code: code, Message: msg, Status: status}
+}
+
+// Automator es lo que hace el trabajo real en la PC (en Windows: abrir PLAME y escribir en su ventana).
+type Automator interface {
+	PlameInfo() (installed bool, path string)
+	OpenPlame(ctx context.Context, c Creds) error
+}
+
+// DefaultOrigins son las páginas del ERP que pueden hablar con el auxiliar (producción, pruebas y desarrollo local).
+var DefaultOrigins = []string{
+	"https://zcontables.net",
+	"https://zcontables.gestionweb.cloud",
+	"http://localhost:5174",
+	"http://127.0.0.1:5174",
+	"http://localhost:5173",
+	"http://127.0.0.1:5173",
+}
+
+// openTimeout acota todo el proceso (abrir PLAME en frío tarda ~10 s).
+const openTimeout = 75 * time.Second
+
+var reRUC = regexp.MustCompile(`^\d{11}$`)
+
+// NormalizeSol deja el usuario y la clave como los acepta SUNAT: usuario en MAYÚSCULAS y recortado a 8; clave recortada a 12.
+func NormalizeSol(user, pass string) (string, string) {
+	u := []rune(strings.ToUpper(strings.TrimSpace(user)))
+	if len(u) > solUserMaxLen {
+		u = u[:solUserMaxLen]
+	}
+	p := []rune(strings.TrimSpace(pass))
+	if len(p) > solPassMaxLen {
+		p = p[:solPassMaxLen]
+	}
+	return string(u), string(p)
+}
+
+func hasControl(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateCreds normaliza y valida lo recibido; el error ya viene redactado para el usuario.
+func ValidateCreds(ruc, user, pass string) (Creds, *HelperError) {
+	ruc = strings.TrimSpace(ruc)
+	if !reRUC.MatchString(ruc) {
+		return Creds{}, herr(http.StatusBadRequest, "invalid_data", "El RUC debe tener 11 dígitos.")
+	}
+	if hasControl(user) || hasControl(pass) {
+		return Creds{}, herr(http.StatusBadRequest, "invalid_data", "El usuario o la clave SOL tienen caracteres no válidos.")
+	}
+	u, p := NormalizeSol(user, pass)
+	if u == "" {
+		return Creds{}, herr(http.StatusBadRequest, "invalid_data", "Falta el usuario SOL.")
+	}
+	if p == "" {
+		return Creds{}, herr(http.StatusBadRequest, "invalid_data", "Falta la clave SOL.")
+	}
+	return Creds{RUC: ruc, User: u, Pass: p}, nil
+}
+
+type server struct {
+	auto    Automator
+	origins map[string]bool
+	busy    sync.Mutex
+}
+
+// NewServer arma el servicio local. `origins` son los sitios web autorizados (se compara el origen exacto).
+func NewServer(a Automator, origins []string) http.Handler {
+	s := &server{auto: a, origins: map[string]bool{}}
+	for _, o := range origins {
+		if o = strings.ToLower(strings.TrimRight(strings.TrimSpace(o), "/")); o != "" {
+			s.origins[o] = true
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/health", s.health)
+	mux.HandleFunc("/v1/plame/open", s.openPlame)
+	return s.cors(mux)
+}
+
+func (s *server) originAllowed(o string) bool {
+	return s.origins[strings.ToLower(strings.TrimRight(strings.TrimSpace(o), "/"))]
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, e *HelperError) {
+	writeJSON(w, e.Status, map[string]any{"ok": false, "code": e.Code, "message": e.Message})
+}
+
+// cors deja pasar solo a las páginas del ERP: cualquier otra web abierta en el navegador no puede mandarle órdenes al auxiliar
+// (ni leer sus respuestas). Las órdenes (POST) exigen además un origen conocido, así una petición sin origen no las ejecuta.
+func (s *server) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			if !s.originAllowed(origin) {
+				writeErr(w, herr(http.StatusForbidden, "origin_not_allowed", "Este sitio no está autorizado para usar el auxiliar de ZContable."))
+				return
+			}
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Vary", "Origin")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			h.Set("Access-Control-Allow-Headers", "Content-Type")
+			h.Set("Access-Control-Allow-Private-Network", "true")
+			h.Set("Access-Control-Max-Age", "600")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodPost && origin == "" {
+			writeErr(w, herr(http.StatusForbidden, "origin_required", "Petición sin origen."))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) health(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, herr(http.StatusMethodNotAllowed, "method_not_allowed", "Método no permitido."))
+		return
+	}
+	installed, path := s.auto.PlameInfo()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"name":    "ZContable Helper",
+		"version": Version,
+		"plame":   map[string]any{"installed": installed, "path": path},
+	})
+}
+
+func (s *server) openPlame(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, herr(http.StatusMethodNotAllowed, "method_not_allowed", "Método no permitido."))
+		return
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "application/json") {
+		writeErr(w, herr(http.StatusUnsupportedMediaType, "invalid_data", "Se esperaba application/json."))
+		return
+	}
+	var body struct {
+		RUC     string `json:"ruc"`
+		Usuario string `json:"usuario"`
+		Clave   string `json:"clave"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, herr(http.StatusBadRequest, "invalid_data", "No se entendió la petición."))
+		return
+	}
+	c, he := ValidateCreds(body.RUC, body.Usuario, body.Clave)
+	if he != nil {
+		writeErr(w, he)
+		return
+	}
+	// Una sola apertura a la vez: dos clics seguidos pelearían por el mouse y el teclado.
+	if !s.busy.TryLock() {
+		writeErr(w, herr(http.StatusConflict, "busy", "Ya se está abriendo PLAME; espere a que termine."))
+		return
+	}
+	defer s.busy.Unlock()
+
+	ctx, cancel := context.WithTimeout(r.Context(), openTimeout)
+	defer cancel()
+	if err := s.auto.OpenPlame(ctx, c); err != nil {
+		if he, ok := err.(*HelperError); ok {
+			writeErr(w, he)
+			return
+		}
+		writeErr(w, herr(http.StatusInternalServerError, "internal", "No se pudo abrir PLAME: "+err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import { SUNAT_TARGETS, type SunatAccessTarget } from '../../utils/sunatSol';
 import { accessSiteUrl, AFP_NET_URL } from '../../utils/accessLinks';
+import { plameBlockedReason } from '../../utils/localHelper';
 import type { CompanyAccessCredentialRow } from '../../services/companyAccessCredentials';
 import AccessHandoffModal from './AccessHandoffModal';
 
@@ -10,6 +11,8 @@ type Props = {
   /** Qué falta para el acceso directo a SUNAT de la empresa ('' si está todo). */
   solMissing: string;
   onOpenSunat: (row: CompanyAccessCredentialRow, target: SunatAccessTarget) => void;
+  /** Abre PLAME en esta PC con la clave SOL de la empresa (lo hace el auxiliar local; ver utils/localHelper). */
+  onOpenPlame: (row: CompanyAccessCredentialRow) => void;
 };
 
 const PILL =
@@ -27,10 +30,10 @@ type Item = {
 
 /**
  * Columna «Accesos» de Claves SOL: un menú desplegable con los accesos de la empresa (SUNAT, Pagos, SUNAFIL, PLAME, AFP y
- * Facturador), cada uno con su botón y su logo. SUNAT, Pagos y SUNAFIL entran con la clave SOL; AFP y Facturador abren su sitio y
- * ofrecen copiar el usuario y la clave guardados. El menú sale en una capa aparte (no lo recorta el desplazamiento de la tabla).
+ * Facturador), cada uno con su botón y su logo. SUNAT, Pagos y SUNAFIL entran con la clave SOL; PLAME se abre en la PC con el
+ * auxiliar local y entra solo; AFP y Facturador abren su sitio y ofrecen copiar el usuario y la clave guardados. El menú sale en una capa aparte (no lo recorta el desplazamiento de la tabla).
  */
-export default function AccessActionsMenu({ row, solMissing, onOpenSunat }: Props) {
+export default function AccessActionsMenu({ row, solMissing, onOpenSunat, onOpenPlame }: Props) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -84,6 +87,7 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat }: Prop
     };
   };
 
+  const plameBlocked = plameBlockedReason(row);
   const hasAfp = Boolean((row.afp_usuario ?? '').trim() || (row.afp_clave ?? '').trim());
   const facturadorUrl = accessSiteUrl(row.facturador_link);
 
@@ -96,9 +100,11 @@ export default function AccessActionsMenu({ row, solMissing, onOpenSunat }: Prop
       label: 'PLAME',
       image: '/icons/acceso-plame.svg',
       imageWidth: 300,
-      disabled: true,
-      title: 'PLAME: pendiente de definir qué abre este acceso',
-      onClick: () => undefined,
+      disabled: Boolean(plameBlocked),
+      title: plameBlocked
+        ? plameBlocked.startsWith('Falta') ? `${plameBlocked}: complételo con "Editar"` : plameBlocked
+        : 'Abrir PLAME en esta PC y entrar con la clave SOL de esta empresa (requiere el auxiliar de ZContable)',
+      onClick: () => onOpenPlame(row),
     },
     {
       key: 'afp',
