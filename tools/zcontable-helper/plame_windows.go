@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,11 +21,9 @@ import (
 
 // PLAME (PDT 601) es una aplicación Adobe AIR: su pantalla es Flash y no expone controles que otro programa pueda leer. Por eso se
 // maneja como lo haría una persona: se abre, se mira qué pantalla es por el color de unos puntos, y se escribe con mouse y teclado.
-// Las posiciones salen de medir la ventana (1000×750, fija) de PLAME V.4.7; si SUNAT publica otra versión con otra pantalla,
-// solo hay que remedir estos números.
+// Las posiciones salen de medir la ventana de PLAME V.4.7 al 125 % (1000×750) y se ajustan a la escala de cada pantalla (layout.go);
+// si SUNAT publica otra versión con otra pantalla, solo hay que remedir estos números.
 const (
-	winW, winH, winTol = 1000, 750, 12
-
 	// Pantalla de acceso («Registrese: Con Clave Sol»).
 	radioConClaveX, radioConClaveY = 221, 325
 	rucX, rucY                     = 373, 407
@@ -71,6 +71,7 @@ var (
 	pGetDC              = user32.NewProc("GetDC")
 	pReleaseDC          = user32.NewProc("ReleaseDC")
 	pSetProcessDPIAware = user32.NewProc("SetProcessDPIAware")
+	pSetDpiContext      = user32.NewProc("SetProcessDpiAwarenessContext")
 	pGetPixel           = gdi32.NewProc("GetPixel")
 	pGetCurrentThreadID = kernel32.NewProc("GetCurrentThreadId")
 )
@@ -96,8 +97,20 @@ type winAutomator struct {
 }
 
 func newAutomator() Automator {
-	pSetProcessDPIAware.Call() // coordenadas reales de pantalla, sin escalar
+	setDPIAware() // coordenadas reales de pantalla, sin escalar
 	return &winAutomator{}
+}
+
+// setDPIAware pide ver cada monitor en sus píxeles reales (importa con dos pantallas de distinta escala). En un Windows antiguo
+// sin esa opción se usa la anterior, que solo es exacta en la pantalla principal.
+func setDPIAware() {
+	const perMonitorAwareV2 = ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4)
+	if pSetDpiContext.Find() == nil {
+		if r, _, _ := pSetDpiContext.Call(perMonitorAwareV2); r != 0 {
+			return
+		}
+	}
+	pSetProcessDPIAware.Call()
 }
 
 func hr(status int, code, msg string) error { return herr(status, code, msg) }
@@ -238,13 +251,13 @@ func near(r, g, b, wr, wg, wb, tol int) bool {
 
 // classify mira unos puntos de la ventana: en el acceso las tres cajas (RUC, usuario, clave) son blancas puras; en la bienvenida
 // hay un panel azul a la derecha y el botón «Ingresar al PDT».
-func classify(rc rect) screenState {
+func classify(rc rect, k float64) screenState {
 	hdc, _, _ := pGetDC.Call(0)
 	if hdc == 0 {
 		return stateUnknown
 	}
 	defer pReleaseDC.Call(0, hdc)
-	px := func(x, y int) (int, int, int) { return pixel(hdc, rc.L+int32(x), rc.T+int32(y)) }
+	px := func(x, y int) (int, int, int) { return pixel(hdc, rc.L+int32(scaled(x, k)), rc.T+int32(scaled(y, k))) }
 
 	white := 0
 	for _, y := range []int{rucY, usuarioY, claveY} {
@@ -366,10 +379,13 @@ func (w *winAutomator) OpenPlame(ctx context.Context, c Creds) error {
 			return hr(http.StatusConflict, "no_focus", "No se pudo traer PLAME al frente. Haga clic en su ventana e inténtelo de nuevo.")
 		}
 		rc := windowRect(h)
-		if wd, ht := int(rc.R-rc.L), int(rc.B-rc.T); abs(wd-winW) > winTol || abs(ht-winH) > winTol {
+		wd, ht := int(rc.R-rc.L), int(rc.B-rc.T)
+		k, ok := plameScale(wd, ht)
+		if !ok {
 			pShowWindow.Call(h, 9)
 			if tries++; tries > 6 {
-				return hr(http.StatusConflict, "layout", "La ventana de PLAME tiene un tamaño distinto al esperado (1000×750). Restáurela a su tamaño normal e inténtelo de nuevo.")
+				log.Printf("plame: ventana de tamaño inesperado %d×%d", wd, ht)
+				return hr(http.StatusConflict, "layout", fmt.Sprintf("La ventana de PLAME tiene un tamaño inesperado (%d×%d). Restáurela a su tamaño normal e inténtelo de nuevo.", wd, ht))
 			}
 			if err := sleepCtx(ctx, 400*time.Millisecond); err != nil {
 				return ctxErr(ctx)
@@ -377,7 +393,7 @@ func (w *winAutomator) OpenPlame(ctx context.Context, c Creds) error {
 			continue
 		}
 
-		st := classify(rc)
+		st := classify(rc, k)
 		if st == prev {
 			stable++
 		} else {
@@ -388,7 +404,7 @@ func (w *winAutomator) OpenPlame(ctx context.Context, c Creds) error {
 				break
 			}
 			if st == stateWelcome {
-				click(rc.L+ingresarX, rc.T+ingresarY)
+				click(rc.L+int32(scaled(ingresarX, k)), rc.T+int32(scaled(ingresarY, k)))
 				prev, stable = -1, 0
 				if err := sleepCtx(ctx, 700*time.Millisecond); err != nil {
 					return ctxErr(ctx)
@@ -419,6 +435,12 @@ func (w *winAutomator) OpenPlame(ctx context.Context, c Creds) error {
 	// 2) Escribir los datos. Antes de cada paso se confirma que PLAME sigue al frente: si el usuario cambió de ventana, no se
 	// escribe en otra aplicación.
 	rc := windowRect(h)
+	k, ok := plameScale(int(rc.R-rc.L), int(rc.B-rc.T))
+	if !ok {
+		return hr(http.StatusConflict, "screen_changed", "La ventana de PLAME cambió de tamaño antes de escribir los datos.")
+	}
+	log.Printf("plame: ventana %d×%d (escala %.2f)", rc.R-rc.L, rc.B-rc.T, k)
+	clickAt := func(x, y int) { click(rc.L+int32(scaled(x, k)), rc.T+int32(scaled(y, k))) }
 	step := func(f func()) error {
 		if foreground() != h {
 			return hr(http.StatusConflict, "interrupted", "Se interrumpió porque cambió de ventana mientras se escribían los datos. Inténtelo de nuevo sin tocar el teclado ni el mouse.")
@@ -426,27 +448,27 @@ func (w *winAutomator) OpenPlame(ctx context.Context, c Creds) error {
 		f()
 		return nil
 	}
-	field := func(x, y int32, text string) error {
+	field := func(x, y int, text string) error {
 		return step(func() {
-			click(rc.L+x, rc.T+y)
+			clickAt(x, y)
 			selectAllAndDelete()
 			typeText(text)
 		})
 	}
 	steps := []func() error{
-		func() error { return step(func() { click(rc.L+radioConClaveX, rc.T+radioConClaveY) }) }, // «Con Clave Sol»
+		func() error { return step(func() { clickAt(radioConClaveX, radioConClaveY) }) }, // «Con Clave Sol»
 		func() error { return field(rucX, rucY, c.RUC) },
 		func() error { return field(usuarioX, usuarioY, c.User) },
 		func() error { return field(claveX, claveY, c.Pass) },
 		func() error {
 			// Que la pantalla siga siendo la de acceso antes de pulsar Acceder.
-			if classify(rc) != stateLogin {
+			if classify(rc, k) != stateLogin {
 				return hr(http.StatusConflict, "screen_changed", "La pantalla de PLAME cambió antes de pulsar Acceder.")
 			}
 			if os.Getenv("ZCONTABLE_HELPER_DRYRUN") == "1" { // solo para pruebas: escribe los datos pero no pulsa Acceder
 				return nil
 			}
-			return step(func() { click(rc.L+accederX, rc.T+accederY) })
+			return step(func() { clickAt(accederX, accederY) })
 		},
 	}
 	for _, s := range steps {
@@ -458,11 +480,4 @@ func (w *winAutomator) OpenPlame(ctx context.Context, c Creds) error {
 		}
 	}
 	return nil
-}
-
-func abs(v int) int {
-	if v < 0 {
-		return -v
-	}
-	return v
 }

@@ -38,8 +38,12 @@ persona cambió de ventana, **no se escribe** (error `interrupted`) y si la pant
 (`screen_unknown`), para no escribir una clave donde no toca.
 
 **Si SUNAT publica otra versión de PLAME con otra pantalla**, hay que remedir las posiciones: constantes al inicio de
-`plame_windows.go` (ventana 1000×750; campos RUC/usuario/clave; botón Acceder; botón «Ingresar al PDT»; colores de
-`classify`). Se midieron con PLAME V.4.7 a 100 % de escala.
+`plame_windows.go` (campos RUC/usuario/clave; botón Acceder; botón «Ingresar al PDT»; colores de `classify`). Se midieron
+con PLAME V.4.7 en una pantalla con escala 125 % (ventana 1000×750).
+
+**Tamaños de pantalla:** la ventana de PLAME es de 800×600 y Windows la agranda según la escala (800×600 al 100 %, 1200×900 al
+150 %...). `layout.go` calcula la proporción a partir del tamaño real y ajusta clics y puntos de color; la resolución del monitor
+no influye. Hasta la 1.1.0 solo funcionaba al 125 %. Probado con el PLAME real al 100 % y al 125 %.
 
 ## Pruebas
 

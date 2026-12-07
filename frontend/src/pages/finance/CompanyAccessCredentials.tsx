@@ -372,6 +372,17 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
           icon: 'info',
         });
         if (download) downloadInstaller('ZContableHelper.exe');
+      } else if (err.code === 'layout' && err.message.includes('(1000×750)')) {
+        // Ese texto solo lo dan los auxiliares anteriores a la 1.1.1, que solo reconocían pantallas con escala 125 %.
+        const download = await notify.confirm({
+          title: 'Actualice el auxiliar de ZContable',
+          message:
+            'El auxiliar instalado en esta PC no reconoce PLAME con el tamaño de esta pantalla. Cierre PLAME, descargue la versión nueva y ábrala: reemplaza a la anterior.',
+          confirmLabel: 'Descargar el auxiliar',
+          cancelLabel: 'Cerrar',
+          icon: 'info',
+        });
+        if (download) downloadInstaller('ZContableHelper.exe');
       } else if (err.code === 'plame_not_installed') {
         notify.warning('PLAME no está instalado', 'No se encontró PDT_PLAME.exe en esta PC. Instale el PDT PLAME de SUNAT y vuelva a intentar.');
       } else {

@@ -12,7 +12,7 @@ import (
 )
 
 // Version del auxiliar; el ERP la muestra al diagnosticar.
-const Version = "1.1.0"
+const Version = "1.1.1"
 
 // Largos que admite el formulario de SUNAT (igual que browserSolInput del backend): usuario 8, clave 12.
 const (
