@@ -20,6 +20,7 @@ type fakeSol struct {
 	loginCalls int32
 	logouts    int32 // prevApp + cierre de la aplicación + salir
 	listCalls  int32
+	visorFails int32 // veces que el visor corta la conexión antes de responder
 	notis      [][]string // páginas de filas JSON de notificaciones
 	msgs       [][]string
 }
@@ -48,6 +49,9 @@ func newFakeSol(t *testing.T) *fakeSol {
 	})
 	mux.HandleFunc("/cierra-app", func(w http.ResponseWriter, r *http.Request) { atomic.AddInt32(&f.logouts, 1) })
 	mux.HandleFunc("/ol-ti-itvisornoti/visor/master", func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&f.visorFails, -1) >= 0 {
+			panic(http.ErrAbortHandler)
+		}
 		_, _ = w.Write([]byte(`<html><head><meta name="meta-token" content="TOK123"/></head></html>`))
 	})
 	mux.HandleFunc("/ol-ti-itvisornoti/visor/listNotiMenPag", func(w http.ResponseWriter, r *http.Request) {

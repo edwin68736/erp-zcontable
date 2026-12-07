@@ -33,7 +33,8 @@ import (
 // sesión de SOL. Solo se sincroniza UNA empresa a la vez (SUNAT permite una sesión por usuario y muchos ingresos
 // seguidos pueden bloquear la clave).
 //
-// Reglas de seguridad: no se loguea ninguna clave, cookie ni enlace — solo códigos de resultado.
+// Reglas de seguridad: no se loguea ninguna clave, cookie ni enlace — solo códigos de resultado y, si falla, el paso,
+// el servidor de SUNAT y la causa (sin rutas ni consultas).
 
 const (
 	BuzonSourceManual  = "manual"
@@ -385,6 +386,9 @@ func (s *SunatBuzonService) syncCompany(companyID uint, allowed []uint, source s
 		}
 		_ = s.saveState(st)
 		s.logAccess(companyID, userID, be.Code)
+		if be.Code != BuzonErrRejected {
+			log.Printf("buzon: empresa %d: %s en %d ms | %s", companyID, be.Code, st.DurationMs, reBuzonLogPath.ReplaceAllString(be.Detail, "/…"))
+		}
 		return st, be, true
 	}
 
@@ -539,25 +543,47 @@ func (s *SunatBuzonService) persist(st *models.SunatBuzonSync, items []buzonItem
 var (
 	reBuzonSubdominio = regexp.MustCompile(`(?:var\s+)?subdominio\s*=\s*['"]([a-z0-9]+)['"]`)
 	reBuzonMetaToken  = regexp.MustCompile(`<meta\s+name="meta-token"\s+content="([^"]*)"`)
+	reBuzonLogPath    = regexp.MustCompile(`/[^\s)]+`)
 )
+
+// buzonSinConexion dice en qué paso se cortó: queda guardado en la empresa y se ve en pantalla.
+func buzonSinConexion(step, detail string) error {
+	return accessErr(SunatAccessUnavailable, "No se pudo conectar con SUNAT "+step+". Intente de nuevo en unos minutos.", detail)
+}
 
 // fetch entra a SOL, lee el listado completo del buzón (notificaciones y mensajes) y cierra la sesión.
 func (s *SunatBuzonService) fetch(ruc, usuario, clave string) ([]buzonItem, error) {
 	link, err := s.loginFn(ruc, usuario, clave)
 	if err != nil {
+		var ae *SunatSolAccessError
+		if errors.As(err, &ae) && ae.Code == SunatAccessUnavailable {
+			return nil, buzonSinConexion("al iniciar sesión", ae.Detail)
+		}
 		return nil, err
 	}
 	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar, Timeout: s.timeout}
+	client := &http.Client{Jar: jar, Timeout: s.timeout, Transport: sunatTransport}
 	do := func(req *http.Request) (*http.Response, error) {
 		req.Header.Set("User-Agent", sunatSolUserAgent)
 		req.Header.Set("Accept-Language", "es-PE,es;q=0.9")
 		return client.Do(req)
 	}
-	read := func(resp *http.Response) []byte {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		resp.Body.Close()
-		return b
+	read := func(resp *http.Response) ([]byte, error) {
+		defer resp.Body.Close()
+		return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	}
+	// consulta repite una vez lo que solo LEE (visor y listados) cuando SUNAT no responde o corta a medias.
+	consulta := func(req *http.Request) (resp *http.Response, body []byte, err error) {
+		for attempt := 0; attempt < 2; attempt++ {
+			if resp, err = do(req.Clone(req.Context())); err != nil {
+				continue
+			}
+			if body, err = read(resp); err == nil {
+				return resp, body, nil
+			}
+			err = &url.Error{Op: "Get", URL: resp.Request.URL.String(), Err: err}
+		}
+		return nil, nil, err
 	}
 	unexpected := func(what string, resp *http.Response) error {
 		return accessErr(SunatAccessUnexpected, "SUNAT respondió de forma inesperada al leer el buzón.", fmt.Sprintf("%s: HTTP %d %s", what, resp.StatusCode, safeURL(resp.Request.URL)))
@@ -567,11 +593,12 @@ func (s *SunatBuzonService) fetch(ruc, usuario, clave string) ([]buzonItem, erro
 	req, _ := http.NewRequest(http.MethodGet, link, nil)
 	resp, err := do(req)
 	if err != nil {
-		return nil, accessErr(SunatAccessUnavailable, "No se pudo conectar con SUNAT. Intente de nuevo en unos minutos.", "menú: "+errSummary(err))
+		return nil, buzonSinConexion("al entrar al menú SOL", "menú: "+errSummary(err))
 	}
 	menuURL := *resp.Request.URL
 	menuURL.RawQuery, menuURL.Fragment = "", ""
-	menuBody := string(read(resp))
+	menuBytes, _ := read(resp) // el enlace ya se usó: no se puede volver a pedir
+	menuBody := string(menuBytes)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(menuURL.Path, "MenuInternet") {
 		return nil, unexpected("menú", resp)
 	}
@@ -585,12 +612,12 @@ func (s *SunatBuzonService) fetch(ruc, usuario, clave string) ([]buzonItem, erro
 
 	// 2) El visor del buzón (lo que abre el botón «Buzón» del menú).
 	req, _ = http.NewRequest(http.MethodGet, menuURL.String()+"?action=buzon&s="+url.QueryEscape(sub), nil)
-	resp, err = do(req)
+	resp, pageBytes, err := consulta(req)
 	if err != nil {
-		return nil, accessErr(SunatAccessUnavailable, "No se pudo conectar con SUNAT. Intente de nuevo en unos minutos.", "buzón: "+errSummary(err))
+		return nil, buzonSinConexion("al abrir el buzón", "buzón: "+errSummary(err))
 	}
 	visor := *resp.Request.URL
-	page := string(read(resp))
+	page := string(pageBytes)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(visor.Path, "/ol-ti-itvisornoti/") {
 		return nil, unexpected("buzón", resp)
 	}
@@ -611,11 +638,10 @@ func (s *SunatBuzonService) fetch(ruc, usuario, clave string) ([]buzonItem, erro
 			req.Header.Set("X-Requested-With", "XMLHttpRequest")
 			req.Header.Set("Accept", "application/json, text/javascript, */*; q=0.01")
 			req.Header.Set("Referer", base+"/master")
-			resp, err = do(req)
+			resp, body, err := consulta(req)
 			if err != nil {
-				return nil, accessErr(SunatAccessUnavailable, "No se pudo conectar con SUNAT. Intente de nuevo en unos minutos.", "listado: "+errSummary(err))
+				return nil, buzonSinConexion("al leer el listado del buzón", "listado: "+errSummary(err))
 			}
-			body := read(resp)
 			if resp.StatusCode != http.StatusOK {
 				return nil, unexpected("listado", resp)
 			}
@@ -648,7 +674,9 @@ func (s *SunatBuzonService) fetch(ruc, usuario, clave string) ([]buzonItem, erro
 
 // logout cierra la aplicación abierta (el buzón) y la sesión del menú, igual que la pantalla de SOL al salir.
 // Es "mejor esfuerzo": un fallo acá no invalida lo leído.
-func (s *SunatBuzonService) logout(client *http.Client, menuURL string) {
+func (s *SunatBuzonService) logout(session *http.Client, menuURL string) {
+	// Plazo corto: si SUNAT no responde, el cierre no debe alargar la espera de quien sincroniza.
+	client := &http.Client{Jar: session.Jar, Transport: session.Transport, Timeout: 15 * time.Second}
 	post := func(u, body string) string {
 		req, _ := http.NewRequest(http.MethodPost, u, strings.NewReader(body))
 		req.Header.Set("User-Agent", sunatSolUserAgent)

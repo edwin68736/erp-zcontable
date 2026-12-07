@@ -412,8 +412,9 @@ func (s *SunatSolAccessService) login(target sunatSolTarget, ruc, usuario, clave
 	base := s.baseFor(target)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{
-		Jar:     jar,
-		Timeout: sunatSolTimeout,
+		Jar:       jar,
+		Timeout:   sunatSolTimeout,
+		Transport: sunatTransport,
 		// Los redirects se siguen a mano: jamás se debe seguir el enlace a e-menu (lo consumiría).
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -688,9 +689,9 @@ func errSummary(err error) string {
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		if pu, perr := url.Parse(ue.URL); perr == nil {
-			return ue.Op + " " + safeURL(pu)
+			return ue.Op + " " + safeURL(pu) + " (" + netCause(ue.Err) + ")"
 		}
-		return ue.Op
+		return ue.Op + " (" + netCause(ue.Err) + ")"
 	}
 	return "error de red"
 }
