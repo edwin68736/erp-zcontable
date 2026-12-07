@@ -30,6 +30,11 @@ import { downloadInstaller } from '../../utils/downloads';
 
 /** Mostrar las columnas Usuario SOL y Clave SOL en la lista (ocultas a propósito; ver showSolColumns). */
 const SHOW_SOL_COLUMNS = false;
+/**
+ * Mostrar las columnas del facturador (Link, Usuario, Contraseña) en la lista. Ocultas a propósito: se entra con
+ * Accesos → Facturador, y los datos se siguen viendo y editando en la ventana de la empresa.
+ */
+const SHOW_FACTURADOR_COLUMNS: boolean = false;
 
 function maskSecret(value: string): string {
   const v = (value ?? '').trim();
@@ -270,7 +275,7 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
   );
   const showAssistantCol = !isAsistente;
   const solGroupCols = 2 + (showSolColumns ? 2 : 0) + (showAssistantCol ? 1 : 0) + 1;
-  const totalCols = 3 + solGroupCols + 1 + 3 + 2 + 1 + 3 + 1;
+  const totalCols = 3 + solGroupCols + 1 + 3 + 2 + 1 + (SHOW_FACTURADOR_COLUMNS ? 3 : 0) + 1;
   // Ver las claves de empresas INACTIVAS requiere un permiso propio (por defecto solo el Super usuario; se asigna por rol).
   const canSeeInactive = useMemo(() => !isAssistantView && auth.hasPermission(P.companyCredentialsInactiveView), [isAssistantView]);
   const [onlyInactive, setOnlyInactive] = useState(false);
@@ -852,9 +857,11 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
                 <th colSpan={1} className={TH_GROUP}>
                   RNP
                 </th>
-                <th colSpan={3} className={TH_GROUP}>
-                  Facturador
-                </th>
+                {SHOW_FACTURADOR_COLUMNS ? (
+                  <th colSpan={3} className={TH_GROUP}>
+                    Facturador
+                  </th>
+                ) : null}
                 <th rowSpan={2} className={`${TH_COL} sticky right-0 bg-blue-900 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]`}>
                   Acciones
                 </th>
@@ -879,9 +886,13 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
                 <th className={TH_COL}>Usuario</th>
                 <th className={TH_COL}>Clave AFP</th>
                 <th className={TH_COL}>Clave RNP</th>
-                <th className={TH_COL}>Link</th>
-                <th className={TH_COL}>Usuario</th>
-                <th className={TH_COL}>Contraseña</th>
+                {SHOW_FACTURADOR_COLUMNS ? (
+                  <>
+                    <th className={TH_COL}>Link</th>
+                    <th className={TH_COL}>Usuario</th>
+                    <th className={TH_COL}>Contraseña</th>
+                  </>
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -1010,18 +1021,18 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
                       secret
                       showSecrets={showSecrets}
                     />
-                    <CopyableCredentialCell
-                      value={row.facturador_link}
-                      cellClass={TD}
-                      linkStyle
-                    />
-                    <CopyableCredentialCell value={row.facturador_usuario} cellClass={TD} />
-                    <CopyableCredentialCell
-                      value={row.facturador_contrasena}
-                      cellClass={TD}
-                      secret
-                      showSecrets={showSecrets}
-                    />
+                    {SHOW_FACTURADOR_COLUMNS ? (
+                      <>
+                        <CopyableCredentialCell value={row.facturador_link} cellClass={TD} linkStyle />
+                        <CopyableCredentialCell value={row.facturador_usuario} cellClass={TD} />
+                        <CopyableCredentialCell
+                          value={row.facturador_contrasena}
+                          cellClass={TD}
+                          secret
+                          showSecrets={showSecrets}
+                        />
+                      </>
+                    ) : null}
                     <td className={`${TD_ACTIONS} ${rowBg}`}>
                       <button
                         type="button"
