@@ -28,10 +28,6 @@ export interface BuzonWeekDay {
 
 export interface BuzonWeekRow {
   company_id: number;
-  code: string;
-  business_name: string;
-  ruc: string;
-  assistant_username: string;
   synced: boolean;
   sync_error?: string;
   last_sync_at?: string;
@@ -41,36 +37,33 @@ export interface BuzonWeekRow {
   anteriores: BuzonWeekDay;
   /** Sin leer anteriores al inicio del control (no cuentan). */
   antiguas: number;
-  cuts: { sunat: BuzonCutStatus; sunafil: string }[];
+  /** Estado de cada corte, en el mismo orden que meta.cuts. */
+  cuts: BuzonCutStatus[] | null;
+}
+
+export interface BuzonWeekCut {
+  date: string;
+  deadline: string;
+  /** Casilla de la tabla (periodo y número de carga) a la que corresponde el corte. */
+  period_ym: string;
+  slot_index: number;
 }
 
 export interface BuzonWeek {
   meta: {
     week_start: string;
     days: string[];
-    cuts: { date: string; deadline: string }[] | null;
+    cuts: BuzonWeekCut[] | null;
     from_calendar: boolean;
     control_desde: string;
   };
-  totals: { empresas: number; con_pendientes: number; leidas: number; no_leidas: number; vencidas: number; sin_sync: number };
   data: BuzonWeekRow[];
-  total: number;
-  page: number;
-  per_page: number;
-  total_pages: number;
 }
 
-export interface BuzonWeekParams {
-  week_start: string;
-  q?: string;
-  status?: string;
-  assistant_user_id?: number;
-  supervisor_user_id?: number;
-  page: number;
-  per_page: number;
-}
-
-export async function fetchBuzonWeek(params: BuzonWeekParams): Promise<BuzonWeek> {
-  const res = await client.get<BuzonWeek>('/supervisors/activity-modules/sunat-inbox/notifications', { params });
+/** La semana de notificaciones de las empresas que está mostrando la tabla de Buzón SOL. */
+export async function fetchBuzonWeek(weekStart: string, companyIds: number[]): Promise<BuzonWeek> {
+  const res = await client.get<BuzonWeek>('/supervisors/activity-modules/sunat-inbox/notifications', {
+    params: { week_start: weekStart, company_ids: companyIds.join(',') },
+  });
   return res.data;
 }

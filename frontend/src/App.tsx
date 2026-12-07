@@ -77,7 +77,6 @@ import AssistantDashboard from './pages/assistant/AssistantDashboard';
 import AssistantCompaniesPage from './pages/assistant/AssistantCompaniesPage';
 import AssistantSunatInboxListPage from './pages/assistant/activities/AssistantSunatInboxListPage';
 import AssistantSunatInboxDetailPage from './pages/assistant/activities/AssistantSunatInboxDetailPage';
-import SunatInboxNotificationsPage from './pages/activity/SunatInboxNotificationsPage';
 import AssistantDetraccionesListPage from './pages/assistant/activities/AssistantDetraccionesListPage';
 import AssistantDetraccionesDetailPage from './pages/assistant/activities/AssistantDetraccionesDetailPage';
 import AssistantPreliminarVentasListPage from './pages/assistant/activities/AssistantPreliminarVentasListPage';
@@ -196,7 +195,6 @@ function App() {
             <Route path="supervisors/activities/pdt-621" element={guard(P.supervisorsControlsView, <SupervisorPdt621ListPage />)} />
             <Route path="supervisors/activities/pdt-621/:companyId" element={guard(P.supervisorsControlsView, <SupervisorPdt621DetailPage />)} />
             <Route path="supervisors/activities/sunat-inbox" element={guard(P.supervisorsControlsView, <SupervisorSunatInboxListPage />)} />
-            <Route path="supervisors/activities/sunat-inbox/notificaciones" element={guard(P.companyCredentialsView, <SunatInboxNotificationsPage workspace="supervisor" />)} />
             <Route path="supervisors/activities/sunat-inbox/:companyId" element={guard(P.supervisorsControlsView, <SupervisorSunatInboxDetailPage />)} />
             <Route path="supervisors/activities/detracciones" element={guard(P.supervisorsControlsView, <SupervisorDetraccionesListPage />)} />
             <Route path="supervisors/activities/detracciones/:companyId" element={guard(P.supervisorsControlsView, <SupervisorDetraccionesDetailPage />)} />
@@ -231,7 +229,6 @@ function App() {
             <Route path="assistant/activities/pdt-621" element={guard(P.supervisorsControlsView, <AssistantPdt621ListPage />)} />
             <Route path="assistant/activities/pdt-621/:companyId" element={guard(P.supervisorsControlsView, <AssistantPdt621DetailPage />)} />
             <Route path="assistant/activities/sunat-inbox" element={guard(P.supervisorsControlsView, <AssistantSunatInboxListPage />)} />
-            <Route path="assistant/activities/sunat-inbox/notificaciones" element={guard(P.companyCredentialsView, <SunatInboxNotificationsPage workspace="assistant" />)} />
             <Route path="assistant/activities/sunat-inbox/:companyId" element={guard(P.supervisorsControlsView, <AssistantSunatInboxDetailPage />)} />
             <Route path="assistant/activities/detracciones" element={guard(P.supervisorsControlsView, <AssistantDetraccionesListPage />)} />
             <Route path="assistant/activities/detracciones/:companyId" element={guard(P.supervisorsControlsView, <AssistantDetraccionesDetailPage />)} />

@@ -136,6 +136,8 @@ export const sunatInboxService = {
     supervisor_user_id?: number;
     page?: number;
     per_page?: number;
+    /** '1': solo empresas con notificaciones de SUNAT sin leer. */
+    notif_sin_leer?: string;
   }): Promise<SunatInboxListResponse> {
     const res = await client.get<SunatInboxListResponse>('/supervisors/activity-modules/sunat-inbox', { params });
     return res.data;

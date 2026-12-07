@@ -8,10 +8,12 @@ import (
 
 	"miappfiber/database"
 	"miappfiber/models"
+
+	"gorm.io/gorm"
 )
 
-// Semana del Buzón SOL con las notificaciones sincronizadas (vista informativa: todavía NO alimenta los paneles de
-// cumplimiento, que siguen midiendo las capturas subidas).
+// Notificaciones sincronizadas dentro de la tabla de Buzón SOL (informativo: todavía NO alimenta los paneles de cumplimiento,
+// que siguen midiendo las capturas subidas).
 //
 // Reglas (2026-12-07):
 //   - Solo cuentan las NOTIFICACIONES (tipo 2); los mensajes son informativos.
@@ -156,31 +158,26 @@ type BuzonWeekDay struct {
 	Items    []BuzonWeekItem `json:"items"`
 }
 
-type BuzonWeekCutStatus struct {
-	Sunat   string `json:"sunat"`
-	Sunafil string `json:"sunafil"` // estado de la captura (pendiente, cargado, verificado, observado) o no_aplica
-}
-
 type BuzonWeekRow struct {
-	CompanyID    uint       `json:"company_id"`
-	Code         string     `json:"code"`
-	BusinessName string     `json:"business_name"`
-	RUC          string     `json:"ruc"`
-	Assistant    string     `json:"assistant_username"`
-	Synced       bool       `json:"synced"`
-	SyncError    string     `json:"sync_error,omitempty"`
-	LastSyncAt   *time.Time `json:"last_sync_at,omitempty"`
+	CompanyID  uint       `json:"company_id"`
+	Synced     bool       `json:"synced"`
+	SyncError  string     `json:"sync_error,omitempty"`
+	LastSyncAt *time.Time `json:"last_sync_at,omitempty"`
 	// Days lunes a sábado (lo publicado el domingo se suma al sábado).
 	Days [6]BuzonWeekDay `json:"days"`
 	// Anteriores sin leer publicadas desde el inicio del control y antes de esta semana.
-	Anteriores BuzonWeekDay         `json:"anteriores"`
-	Antiguas   int                  `json:"antiguas"` // sin leer anteriores al inicio del control (no cuentan)
-	Cuts       []BuzonWeekCutStatus `json:"cuts"`
+	Anteriores BuzonWeekDay `json:"anteriores"`
+	Antiguas   int          `json:"antiguas"` // sin leer anteriores al inicio del control (no cuentan)
+	// Cuts estado de SUNAT en cada corte, en el mismo orden que Meta.Cuts.
+	Cuts []string `json:"cuts"`
 }
 
 type BuzonWeekCutInfo struct {
 	Date     string    `json:"date"`
 	Deadline time.Time `json:"deadline"`
+	// PeriodYM y SlotIndex: la casilla de la tabla de Buzón SOL a la que corresponde este corte.
+	PeriodYM  string `json:"period_ym"`
+	SlotIndex int    `json:"slot_index"`
 }
 
 type BuzonWeekMeta struct {
@@ -191,59 +188,16 @@ type BuzonWeekMeta struct {
 	ControlDesde string             `json:"control_desde"`
 }
 
-type BuzonWeekTotals struct {
-	Empresas      int `json:"empresas"`
-	ConPendientes int `json:"con_pendientes"`
-	Leidas        int `json:"leidas"`
-	NoLeidas      int `json:"no_leidas"`
-	Vencidas      int `json:"vencidas"`
-	SinSync       int `json:"sin_sync"`
-}
-
 type BuzonWeekResult struct {
-	Meta       BuzonWeekMeta   `json:"meta"`
-	Totals     BuzonWeekTotals `json:"totals"`
-	Data       []BuzonWeekRow  `json:"data"`
-	Total      int             `json:"total"`
-	Page       int             `json:"page"`
-	PerPage    int             `json:"per_page"`
-	TotalPages int             `json:"total_pages"`
+	Meta BuzonWeekMeta  `json:"meta"`
+	Data []BuzonWeekRow `json:"data"`
 }
 
-// BuzonWeekParams filtros; Status: "" todas, "pendientes", "vencidas", "sin_sync".
+// BuzonWeekParams empresas a consultar (las que muestra la tabla), recortadas al alcance del usuario.
 type BuzonWeekParams struct {
 	WeekStart         string
-	Q                 string
-	Status            string
-	AssistantUserID   uint
-	SupervisorUserID  uint
+	CompanyIDs        []uint
 	AllowedCompanyIDs []uint
-	Page, PerPage     int
-}
-
-func (r *BuzonWeekRow) unread() int {
-	n := r.Anteriores.NoLeidas
-	for _, d := range r.Days {
-		n += d.NoLeidas
-	}
-	return n
-}
-
-func (r *BuzonWeekRow) published() int {
-	n := 0
-	for _, d := range r.Days {
-		n += d.Leidas + d.NoLeidas
-	}
-	return n
-}
-
-func (r *BuzonWeekRow) overdue() bool {
-	for _, c := range r.Cuts {
-		if c.Sunat == BuzonCorteVencido {
-			return true
-		}
-	}
-	return false
 }
 
 func (d *BuzonWeekDay) add(m models.SunatBuzonMessage) {
@@ -257,8 +211,13 @@ func (d *BuzonWeekDay) add(m models.SunatBuzonMessage) {
 	}
 }
 
-// WeekNotifications la semana de las empresas activas del alcance. Primero las que tienen notificaciones sin leer, luego las
-// que recibieron alguna en la semana y al final el resto (por código).
+// BuzonUnreadCompanyIDs consulta de las empresas con notificaciones sin leer que ya cuentan (para filtrar la tabla).
+func BuzonUnreadCompanyIDs() *gorm.DB {
+	return database.DB.Model(&models.SunatBuzonMessage{}).Select("company_id").
+		Where("tipo = ? AND leido = ? AND en_buzon = ? AND fec_publica >= ?", 2, false, true, BuzonControlDesde())
+}
+
+// WeekNotifications la semana de notificaciones de las empresas pedidas.
 func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) (*BuzonWeekResult, error) {
 	weekStart, err := parseWeekStart(p.WeekStart)
 	if err != nil {
@@ -276,38 +235,24 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 		res.Meta.Days = append(res.Meta.Days, formatWeekStart(weekStart.AddDate(0, 0, i)))
 	}
 	for _, c := range cuts {
-		res.Meta.Cuts = append(res.Meta.Cuts, BuzonWeekCutInfo{Date: formatWeekStart(c.date), Deadline: c.deadline})
-	}
-	res.Page, res.PerPage = p.Page, p.PerPage
-	if res.Page < 1 {
-		res.Page = 1
-	}
-	if res.PerPage < 1 || res.PerPage > 200 {
-		res.PerPage = 20
-	}
-	if p.AllowedCompanyIDs != nil && len(p.AllowedCompanyIDs) == 0 {
-		return res, nil
+		res.Meta.Cuts = append(res.Meta.Cuts, BuzonWeekCutInfo{Date: formatWeekStart(c.date), Deadline: c.deadline, PeriodYM: c.periodYM, SlotIndex: c.slotIndex})
 	}
 
-	q := database.DB.Model(&models.Company{}).Where("companies.client_type = ? AND companies.status = ?", models.CompanyClientTypeEstudio, "activo")
-	q = applyCompanyOwnerFilters(q, "companies", p.AssistantUserID, p.SupervisorUserID)
+	ids := p.CompanyIDs
 	if p.AllowedCompanyIDs != nil {
-		q = q.Where("companies.id IN ?", p.AllowedCompanyIDs)
+		inScope := make(map[uint]bool, len(p.AllowedCompanyIDs))
+		for _, id := range p.AllowedCompanyIDs {
+			inScope[id] = true
+		}
+		ids = nil
+		for _, id := range p.CompanyIDs {
+			if inScope[id] {
+				ids = append(ids, id)
+			}
+		}
 	}
-	if term := strings.TrimSpace(p.Q); len(term) >= 2 {
-		like := "%" + term + "%"
-		q = q.Where("companies.ruc LIKE ? OR companies.business_name LIKE ?", like, like)
-	}
-	var companies []models.Company
-	if err := q.Preload("Assistant").Order("companies.internal_code ASC").Find(&companies).Error; err != nil {
-		return nil, err
-	}
-	if len(companies) == 0 {
+	if len(ids) == 0 {
 		return res, nil
-	}
-	ids := make([]uint, 0, len(companies))
-	for _, c := range companies {
-		ids = append(ids, c.ID)
 	}
 
 	states := map[uint]models.SunatBuzonSync{}
@@ -336,19 +281,11 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 		byCompany[m.CompanyID] = append(byCompany[m.CompanyID], m)
 	}
 
-	controls, sunafil, exempt, err := buzonWeekExtras(ids, weekStart, cuts)
-	if err != nil {
-		return nil, err
-	}
-
-	rows := make([]BuzonWeekRow, 0, len(companies))
+	exempt := buzonWeekExempt(ids, cuts)
 	nextWeek := weekStart.AddDate(0, 0, 7)
-	for _, co := range companies {
-		row := BuzonWeekRow{
-			CompanyID: co.ID, Code: strings.TrimSpace(co.InternalCode), BusinessName: strings.TrimSpace(co.BusinessName),
-			RUC: strings.TrimSpace(co.RUC), Assistant: assistantUsername(co.Assistant),
-		}
-		st, ok := states[co.ID]
+	for _, id := range ids {
+		row := BuzonWeekRow{CompanyID: id}
+		st, ok := states[id]
 		switch {
 		case !ok:
 			row.SyncError = "Nunca se sincronizó"
@@ -364,7 +301,7 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 		row.LastSyncAt = st.LastSuccessAt
 
 		var counted []buzonNotif
-		for _, m := range byCompany[co.ID] {
+		for _, m := range byCompany[id] {
 			if m.FecPublica == nil {
 				continue
 			}
@@ -387,125 +324,37 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 		}
 
 		for _, cut := range cuts {
-			status := BuzonWeekCutStatus{Sunafil: models.SupervisorMailboxStatusPendiente}
-			if exempt[cut.periodYM][co.ID] {
-				status.Sunat, status.Sunafil = BuzonCorteNoAplica, BuzonCorteNoAplica
-			} else {
-				switch {
-				case cut.date.Before(desde):
-					status.Sunat = BuzonCorteNoAplica
-				default:
-					prev := lastPrevCut
-					for _, c := range cuts {
-						if c.date.Before(cut.date) {
-							prev = c
-						}
-					}
-					status.Sunat = evaluateBuzonCut(now, cut, prev, counted, row.Synced, st.LastSuccessAt)
-				}
-				if slot, ok := sunafil[buzonSlotKey{controls[cut.periodYM][co.ID], cut.slotIndex}]; ok {
-					status.Sunafil = slot
+			if exempt[cut.periodYM][id] || cut.date.Before(desde) {
+				row.Cuts = append(row.Cuts, BuzonCorteNoAplica)
+				continue
+			}
+			prev := lastPrevCut
+			for _, c := range cuts {
+				if c.date.Before(cut.date) {
+					prev = c
 				}
 			}
-			row.Cuts = append(row.Cuts, status)
+			row.Cuts = append(row.Cuts, evaluateBuzonCut(now, cut, prev, counted, row.Synced, st.LastSuccessAt))
 		}
-
-		keep := true
-		switch p.Status {
-		case "pendientes":
-			keep = row.unread() > 0
-		case "vencidas":
-			keep = row.overdue()
-		case "sin_sync":
-			keep = !row.Synced
-		}
-		if keep {
-			rows = append(rows, row)
-		}
+		res.Data = append(res.Data, row)
 	}
-
-	rank := func(r *BuzonWeekRow) int {
-		switch {
-		case r.unread() > 0:
-			return 0
-		case r.published() > 0:
-			return 1
-		default:
-			return 2
-		}
-	}
-	sort.SliceStable(rows, func(i, j int) bool { return rank(&rows[i]) < rank(&rows[j]) })
-
-	for i := range rows {
-		r := &rows[i]
-		res.Totals.Empresas++
-		if r.unread() > 0 {
-			res.Totals.ConPendientes++
-		}
-		for _, d := range r.Days {
-			res.Totals.Leidas += d.Leidas
-			res.Totals.NoLeidas += d.NoLeidas
-		}
-		if r.overdue() {
-			res.Totals.Vencidas++
-		}
-		if !r.Synced {
-			res.Totals.SinSync++
-		}
-	}
-
-	res.Total = len(rows)
-	res.TotalPages = (res.Total + res.PerPage - 1) / res.PerPage
-	start := (res.Page - 1) * res.PerPage
-	if start > len(rows) {
-		start = len(rows)
-	}
-	end := start + res.PerPage
-	if end > len(rows) {
-		end = len(rows)
-	}
-	res.Data = rows[start:end]
 	return res, nil
 }
 
-type buzonSlotKey struct {
-	controlID uint
-	slotIndex int
-}
-
-// buzonWeekExtras controles del mes, estado de las capturas SUNAFIL de la semana y empresas que no aplican, por periodo.
-func buzonWeekExtras(ids []uint, weekStart time.Time, cuts []buzonCut) (map[string]map[uint]uint, map[buzonSlotKey]string, map[string]map[uint]bool, error) {
-	controls := map[string]map[uint]uint{}
-	sunafil := map[buzonSlotKey]string{}
+// buzonWeekExempt empresas suspendidas o marcadas «no corresponde», por periodo de los cortes.
+func buzonWeekExempt(ids []uint, cuts []buzonCut) map[string]map[uint]bool {
 	exempt := map[string]map[uint]bool{}
-	var controlIDs []uint
 	for _, cut := range cuts {
-		period := cut.periodYM
-		if _, done := controls[period]; done {
+		if _, done := exempt[cut.periodYM]; done {
 			continue
 		}
-		controls[period] = map[uint]uint{}
-		exempt[period] = notApplicableCompanies(period, models.SupervisorDeclSunatInbox, ids)
-		var ctrls []models.SupervisorMonthlyControl
-		if err := database.DB.Select("id", "company_id", "suspendida").Where("company_id IN ? AND period_ym = ?", ids, period).Find(&ctrls).Error; err != nil {
-			return nil, nil, nil, err
-		}
-		for _, c := range ctrls {
-			controls[period][c.CompanyID] = c.ID
-			controlIDs = append(controlIDs, c.ID)
-			if c.Suspendida {
-				exempt[period][c.CompanyID] = true
-			}
+		exempt[cut.periodYM] = notApplicableCompanies(cut.periodYM, models.SupervisorDeclSunatInbox, ids)
+		var suspended []uint
+		_ = database.DB.Model(&models.SupervisorMonthlyControl{}).
+			Where("company_id IN ? AND period_ym = ? AND suspendida = ?", ids, cut.periodYM, true).Pluck("company_id", &suspended).Error
+		for _, id := range suspended {
+			exempt[cut.periodYM][id] = true
 		}
 	}
-	if len(controlIDs) > 0 {
-		var slots []models.SupervisorMailboxCaptureSlot
-		if err := database.DB.Where("monthly_control_id IN ? AND week_start = ?", controlIDs, weekStart).Find(&slots).Error; err != nil {
-			return nil, nil, nil, err
-		}
-		for _, sl := range slots {
-			sunafil[buzonSlotKey{sl.MonthlyControlID, sl.SlotIndex}] = sl.SunafilStatus
-		}
-	}
-	return controls, sunafil, exempt, nil
+	return exempt
 }

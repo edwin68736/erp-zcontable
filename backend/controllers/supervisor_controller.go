@@ -1731,6 +1731,7 @@ func (ctrl *SupervisorController) SunatInboxListAPI(c fiber.Ctx) error {
 		AllowedCompanyIDs: allowed,
 		Page:              page,
 		PerPage:           perPage,
+		NotifSinLeer:      c.Query("notif_sin_leer") == "1",
 	})
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})

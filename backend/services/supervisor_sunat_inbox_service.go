@@ -43,6 +43,8 @@ type SunatInboxListParams struct {
 	// semanas del período). Vacío se trata como "month" (compatibilidad hacia atrás). Solo lo usan
 	// ExportSunatInbox y ListSunatInboxMonth; ListSunatInbox (grilla semanal) lo ignora.
 	Scope string
+	// NotifSinLeer solo empresas con notificaciones de SUNAT sin leer (lo usa la grilla semanal).
+	NotifSinLeer bool
 }
 
 // SunatInboxMailboxSide estado y archivo de un buzón en un slot.
@@ -687,6 +689,10 @@ func (s *SupervisorService) ListSunatInbox(p SunatInboxListParams) (*sunatInboxL
 			"companies.ruc LIKE ? OR companies.business_name LIKE ?",
 			like, like,
 		)
+	}
+
+	if p.NotifSinLeer {
+		q = q.Where("companies.id IN (?)", BuzonUnreadCompanyIDs())
 	}
 
 	var allCompanies []models.Company

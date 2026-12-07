@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { resolveBackendUrl } from '../../api/client';
 import { extractApiErrorMessage } from '../../utils/apiError';
 import { downloadRemoteFile } from '../../utils/downloadFile';
@@ -32,6 +32,8 @@ type MailboxSideCellProps = {
   verifying: boolean;
   downloading: boolean;
   layout: LayoutMode;
+  /** Aviso bajo el estado (en SUNAT: lo que dicen las notificaciones sincronizadas). */
+  note?: ReactNode;
   onUpload: (file: File) => Promise<void>;
   onOpenPaste: () => void;
   onVerify: () => Promise<void>;
@@ -90,6 +92,7 @@ function CompactMailboxSideCell({
   uploading,
   verifying,
   downloading,
+  note,
   onUpload,
   onOpenPaste,
   onVerify,
@@ -136,6 +139,8 @@ function CompactMailboxSideCell({
           <span className={compactTimelinessCol} aria-hidden />
         )}
       </div>
+
+      {note}
 
       <ObservationNotice side={side} canUpload={canUpload} />
 
@@ -410,6 +415,7 @@ type MailboxCaptureSlotCellProps = {
   canVerify: boolean;
   uploadKey: string;
   layout?: LayoutMode;
+  sunatNote?: ReactNode;
   onUpload: (slotIndex: number, mailboxType: MailboxType, file: File) => Promise<void>;
   onVerify: (slotId: number, mailboxType: MailboxType) => Promise<void>;
   /** Si se pasa (y el usuario puede verificar), la celda ofrece "Observar" en las capturas cargadas. */
@@ -422,6 +428,7 @@ export function MailboxCaptureSlotCell({
   canVerify,
   uploadKey,
   layout = 'compact',
+  sunatNote,
   onUpload,
   onVerify,
   onObserve,
@@ -523,7 +530,7 @@ export function MailboxCaptureSlotCell({
       >
         {downloadError ? <p className="col-span-2 text-xs text-red-600">{downloadError}</p> : null}
         {actionError ? <p className="col-span-2 text-xs text-red-600">{actionError}</p> : null}
-        <MailboxSideCell {...sideProps('sunat', slot.sunat)} />
+        <MailboxSideCell {...sideProps('sunat', slot.sunat)} note={sunatNote} />
         <MailboxSideCell {...sideProps('sunafil', slot.sunafil)} />
       </div>
       <ObserveMailboxModal
