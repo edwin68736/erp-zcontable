@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
+import type { SunatInboxCaptureSlot } from '../../services/sunatInbox';
 import type { BuzonCutStatus, BuzonWeekDay } from '../../services/sunatInboxNotifications';
 import { formatDateTime } from '../../utils/format';
 import { BUZON_CUT } from './buzonCut';
@@ -17,6 +18,29 @@ export function BuzonCutNote({ status, deadline }: { status: BuzonCutStatus; dea
     </p>
   );
 }
+
+/** Estado de SUNAT de cada corte de la semana (su propia columna en la tabla). */
+export function BuzonSlotStates({ slots }: { slots: SunatInboxCaptureSlot[] }) {
+  const cuts = slots.flatMap(({ slot_index, sunat }) =>
+    sunat.buzon && sunat.buzon !== 'no_aplica' ? [{ key: slot_index, cut: BUZON_CUT[sunat.buzon], due: sunat.timeliness?.due_at }] : [],
+  );
+  if (cuts.length === 0) return <span className="text-slate-300">—</span>;
+  return (
+    <ul className="m-0 list-none space-y-1 p-0">
+      {cuts.map(({ key, cut, due }) => (
+        <li key={key} className="flex items-center gap-1.5 whitespace-nowrap" title={due ? `${cut.help} Plazo: ${formatDateTime(due)}` : cut.help}>
+          <span className="w-11 text-2xs tabular-nums text-slate-500">{due ? dayLabel(due) : ''}</span>
+          <span className={`rounded-full px-2 py-0.5 text-2xs font-semibold ${cut.cls}`}>{cut.label}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const dayLabel = (iso: string) => {
+  const d = new Date(iso);
+  return `${['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][d.getDay()]} ${String(d.getDate()).padStart(2, '0')}`;
+};
 
 /** Pendientes de leer (rojo) y leídas (verde) de un día; al pulsar se ven los asuntos. */
 export function BuzonDayCell({ day, onOpen }: { day: BuzonWeekDay; onOpen: () => void }) {

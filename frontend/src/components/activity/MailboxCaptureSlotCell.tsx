@@ -411,6 +411,8 @@ type MailboxCaptureSlotCellProps = {
   canVerify: boolean;
   uploadKey: string;
   layout?: LayoutMode;
+  /** false cuando el estado de SUNAT ya tiene su propia columna. */
+  showBuzonNote?: boolean;
   onUpload: (slotIndex: number, mailboxType: MailboxType, file: File) => Promise<void>;
   onVerify: (slotId: number, mailboxType: MailboxType) => Promise<void>;
   /** Si se pasa (y el usuario puede verificar), la celda ofrece "Observar" en las capturas cargadas. */
@@ -423,6 +425,7 @@ export function MailboxCaptureSlotCell({
   canVerify,
   uploadKey,
   layout = 'compact',
+  showBuzonNote = true,
   onUpload,
   onVerify,
   onObserve,
@@ -526,11 +529,11 @@ export function MailboxCaptureSlotCell({
       >
         {downloadError ? <p className="col-span-2 text-xs text-red-600">{downloadError}</p> : null}
         {actionError ? <p className="col-span-2 text-xs text-red-600">{actionError}</p> : null}
-        {slot.sunat.buzon ? (
-          <BuzonCutNote status={slot.sunat.buzon} deadline={slot.sunat.timeliness?.due_at} />
-        ) : (
+        {!slot.sunat.buzon ? (
           <MailboxSideCell {...sideProps('sunat', slot.sunat)} />
-        )}
+        ) : showBuzonNote ? (
+          <BuzonCutNote status={slot.sunat.buzon} deadline={slot.sunat.timeliness?.due_at} />
+        ) : null}
         <MailboxSideCell {...sideProps('sunafil', slot.sunafil)} />
       </div>
       <ObserveMailboxModal
@@ -566,10 +569,24 @@ export function MailboxCaptureSlotCell({
   );
 }
 
-export function MailboxCaptureSlotHeader({ slotIndex, totalSlots = 2, narrow = false }: { slotIndex: number; totalSlots?: number; narrow?: boolean }) {
-  const title = totalSlots === 1 ? 'Carga' : `Carga ${slotIndex}`;
+export function MailboxCaptureSlotHeader({
+  slotIndex,
+  totalSlots = 2,
+  narrow = false,
+  rowSpan,
+  prefix,
+}: {
+  slotIndex: number;
+  totalSlots?: number;
+  narrow?: boolean;
+  rowSpan?: number;
+  prefix?: string;
+}) {
+  const name = totalSlots === 1 ? 'Carga' : `Carga ${slotIndex}`;
+  const title = prefix ? `${prefix} · ${name}` : name;
   return (
     <th
+      rowSpan={rowSpan}
       className={`px-2 py-2.5 text-center text-xs font-semibold uppercase text-slate-500 whitespace-nowrap ${
         narrow ? 'min-w-[18.5rem] w-[18.5rem]' : 'min-w-[36.5rem] w-[36.5rem]'
       }`}
