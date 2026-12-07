@@ -273,8 +273,8 @@ func TestAssistantOverview_BuzonOverdueIsOneRowPerCompany(t *testing.T) {
 		t.Fatalf("filas de Buzón vencido = %d, want 1 por empresa (2)", len(rows))
 	}
 	for id, w := range rows {
-		if w.Detail != "4 capturas sin hacer" {
-			t.Fatalf("empresa %d: detalle = %q, want «4 capturas sin hacer»", id, w.Detail)
+		if w.Detail != "4 controles sin hacer" {
+			t.Fatalf("empresa %d: detalle = %q, want «4 controles sin hacer»", id, w.Detail)
 		}
 	}
 

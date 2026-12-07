@@ -586,7 +586,7 @@ func (s *SupervisorService) assistantBuildRows(periodYM string, companies []mode
 			for _, c := range companies {
 				ids = append(ids, c.ID)
 			}
-			// Cada semana de cada empresa son dos tareas: la captura de SUNAT y la de SUNAFIL. Las vencidas se cuentan por
+			// Cada semana de cada empresa son dos tareas: leer las notificaciones de SUNAT y la captura de SUNAFIL. Las vencidas se cuentan por
 			// empresa para la lista de trabajo (una fila por empresa, no miles de filas).
 			overduePerCompany := map[uint]int64{}
 			rucOf := make(map[uint]string, len(companies))
@@ -623,11 +623,11 @@ func (s *SupervisorService) assistantBuildRows(periodYM string, companies []mode
 						continue
 					}
 					it := newItem(models.SupervisorDeclSunatInbox, "Buzón SOL", assistantOwnerAssistant, c.ID, c.BusinessName, c.RUC, nil, assistantTaskOverdue, nil, "")
-					it.Detail = fmt.Sprintf("%d capturas sin hacer", n)
+					it.Detail = fmt.Sprintf("%d controles sin hacer", n)
 					if n == 1 {
-						it.Detail = "1 captura sin hacer"
+						it.Detail = "1 control sin hacer"
 					}
-					it.Hint = "Capturas semanales de SUNAT y SUNAFIL sin hacer en este periodo"
+					it.Hint = "SUNAT: notificaciones sin leer · SUNAFIL: capturas sin subir"
 					items = append(items, it)
 				}
 			}

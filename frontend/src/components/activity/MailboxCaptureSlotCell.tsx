@@ -1,9 +1,10 @@
-import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { resolveBackendUrl } from '../../api/client';
 import { extractApiErrorMessage } from '../../utils/apiError';
 import { downloadRemoteFile } from '../../utils/downloadFile';
 import FilePreviewModal from '../FilePreviewModal';
 import ClipboardPasteUploadModal from './ClipboardPasteUploadModal';
+import { BuzonCutNote } from './BuzonNotifications';
 import {
   mailboxStatusBadgeClass,
   mailboxSideStatusLabel,
@@ -32,8 +33,6 @@ type MailboxSideCellProps = {
   verifying: boolean;
   downloading: boolean;
   layout: LayoutMode;
-  /** Aviso bajo el estado (en SUNAT: lo que dicen las notificaciones sincronizadas). */
-  note?: ReactNode;
   onUpload: (file: File) => Promise<void>;
   onOpenPaste: () => void;
   onVerify: () => Promise<void>;
@@ -92,7 +91,6 @@ function CompactMailboxSideCell({
   uploading,
   verifying,
   downloading,
-  note,
   onUpload,
   onOpenPaste,
   onVerify,
@@ -139,8 +137,6 @@ function CompactMailboxSideCell({
           <span className={compactTimelinessCol} aria-hidden />
         )}
       </div>
-
-      {note}
 
       <ObservationNotice side={side} canUpload={canUpload} />
 
@@ -415,7 +411,6 @@ type MailboxCaptureSlotCellProps = {
   canVerify: boolean;
   uploadKey: string;
   layout?: LayoutMode;
-  sunatNote?: ReactNode;
   onUpload: (slotIndex: number, mailboxType: MailboxType, file: File) => Promise<void>;
   onVerify: (slotId: number, mailboxType: MailboxType) => Promise<void>;
   /** Si se pasa (y el usuario puede verificar), la celda ofrece "Observar" en las capturas cargadas. */
@@ -428,7 +423,6 @@ export function MailboxCaptureSlotCell({
   canVerify,
   uploadKey,
   layout = 'compact',
-  sunatNote,
   onUpload,
   onVerify,
   onObserve,
@@ -525,12 +519,18 @@ export function MailboxCaptureSlotCell({
   return (
     <>
       <div
-        className={layout === 'detail' ? 'space-y-3' : 'grid grid-cols-2 gap-2 w-full min-w-[36.5rem]'}
+        className={
+          layout === 'detail' ? 'space-y-3' : slot.sunat.buzon ? 'grid grid-cols-1 gap-2 w-full min-w-[17.5rem]' : 'grid grid-cols-2 gap-2 w-full min-w-[36.5rem]'
+        }
         key={`${uploadKey}-slot-${slot.slot_index}`}
       >
         {downloadError ? <p className="col-span-2 text-xs text-red-600">{downloadError}</p> : null}
         {actionError ? <p className="col-span-2 text-xs text-red-600">{actionError}</p> : null}
-        <MailboxSideCell {...sideProps('sunat', slot.sunat)} note={sunatNote} />
+        {slot.sunat.buzon ? (
+          <BuzonCutNote status={slot.sunat.buzon} deadline={slot.sunat.timeliness?.due_at} />
+        ) : (
+          <MailboxSideCell {...sideProps('sunat', slot.sunat)} />
+        )}
         <MailboxSideCell {...sideProps('sunafil', slot.sunafil)} />
       </div>
       <ObserveMailboxModal
@@ -566,10 +566,14 @@ export function MailboxCaptureSlotCell({
   );
 }
 
-export function MailboxCaptureSlotHeader({ slotIndex, totalSlots = 2 }: { slotIndex: number; totalSlots?: number }) {
+export function MailboxCaptureSlotHeader({ slotIndex, totalSlots = 2, narrow = false }: { slotIndex: number; totalSlots?: number; narrow?: boolean }) {
   const title = totalSlots === 1 ? 'Carga' : `Carga ${slotIndex}`;
   return (
-    <th className="px-2 py-2.5 text-center text-xs font-semibold uppercase text-slate-500 whitespace-nowrap min-w-[36.5rem] w-[36.5rem]">
+    <th
+      className={`px-2 py-2.5 text-center text-xs font-semibold uppercase text-slate-500 whitespace-nowrap ${
+        narrow ? 'min-w-[18.5rem] w-[18.5rem]' : 'min-w-[36.5rem] w-[36.5rem]'
+      }`}
+    >
       {title}
     </th>
   );

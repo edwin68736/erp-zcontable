@@ -74,7 +74,7 @@ const ACTIVITY_MODULES: ActivityModuleMeta[] = [
   {
     id: 'sunat-inbox',
     label: 'Buzón SOL SUNAT – SUNAFIL',
-    description: 'Capturas semanales de buzón SUNAT y SUNAFIL por empresa.',
+    description: 'Notificaciones de SUNAT por día y captura semanal de SUNAFIL por empresa.',
     icon: 'fas fa-inbox',
     phaseLabel: 'Fase F3',
   },

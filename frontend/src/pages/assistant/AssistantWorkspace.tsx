@@ -432,7 +432,7 @@ const AssistantWorkspace = () => {
                 </div>
                 {work.some((w) => w.module_key === 'sunat_inbox' && w.state === 'vencida') ? (
                   <p className="m-0 mt-2 text-[11px] text-slate-500">
-                    El Buzón SOL se agrupa: una fila por empresa con todas sus capturas sin hacer. Los totales de arriba cuentan cada captura (cada semana, SUNAT y SUNAFIL por separado).
+                    El Buzón SOL se agrupa: una fila por empresa con todos sus controles sin hacer. Los totales de arriba cuentan cada control (cada semana, SUNAT y SUNAFIL por separado).
                   </p>
                 ) : null}
                 {shown.length === 0 ? (

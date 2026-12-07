@@ -221,16 +221,25 @@ const SunatInboxDetailPage = ({ workspace }: SunatInboxDetailPageProps) => {
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/80">
-          <h2 className="text-sm font-semibold text-slate-800">Capturas de la semana</h2>
+          <h2 className="text-sm font-semibold text-slate-800">Buzones de la semana</h2>
           <p className="text-xs text-slate-500 mt-0.5">{weekContextLabel}</p>
           <p className="text-xs text-slate-500 mt-1">
             {detail.suspendida || detail.no_corresponde
               ? 'Solo consulta: en este periodo no se puede registrar nada.'
+              : detail.slots.some((s) => s.sunat.buzon)
+              ? 'SUNAT se controla con las notificaciones del buzón: léalas en SUNAT y actualice lo leído. Solo se sube la captura de SUNAFIL.'
               : canUpload
               ? 'Suba PDF o imagen por buzón (SUNAT / SUNAFIL). Use Ver para previsualizar o Descargar para guardar el archivo.'
               : 'Revise las capturas. Solo el asistente puede subir archivos; el supervisor puede verificar.'}
           </p>
         </div>
+        {detail.slots.some((s) => s.sunat.buzon) && auth.hasPermission(P.companyCredentialsView) ? (
+          <p className="px-4 pt-3">
+            <Link to={`/tools/notificaciones-sunat/${companyId}?tipo=2`} className="text-sm font-medium text-primary-700 hover:underline">
+              Ver las notificaciones SUNAT de la empresa →
+            </Link>
+          </p>
+        ) : null}
         <div className="p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {detail.slots.map((slot) => (
             <div key={slot.slot_index} className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">

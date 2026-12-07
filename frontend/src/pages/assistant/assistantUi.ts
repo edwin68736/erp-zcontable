@@ -28,9 +28,9 @@ export function stateLabel(w: AssistantWorkItem): string {
 export function dueText(w: AssistantWorkItem): { text: string; urgent: boolean } {
   const d = w.days_left;
   const date = shortDate(w.due_date);
-  // Buzón SOL: una fila por empresa con todas sus capturas sin hacer (no tiene una sola fecha límite).
+  // Buzón SOL: una fila por empresa con todos sus controles sin hacer (no tiene una sola fecha límite).
   if (w.module_key === 'sunat_inbox' && w.state === 'vencida' && (d === undefined || d === null)) {
-    return { text: 'Capturas semanales sin hacer en este periodo', urgent: true };
+    return { text: 'Controles semanales de buzón sin hacer en este periodo', urgent: true };
   }
   if (w.state === 'por_revisar') return { text: 'Enviada — esperando la revisión del supervisor', urgent: false };
   if (d === undefined || d === null) {

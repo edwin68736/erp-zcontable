@@ -707,7 +707,7 @@ const SupervisorDashboardView = () => {
           moduleModal?.module.key === 'sunat_inbox' ? (
             <div className="border-b border-slate-100 px-5 py-3">
               <p className="m-0 mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">Revisión de buzones por asistente</p>
-              <p className="m-0 mb-2 text-[11px] text-slate-400">Capturas SUNAT y SUNAFIL: a tiempo, fuera de plazo y pendientes (incluye lo vencido sin subir).</p>
+              <p className="m-0 mb-2 text-[11px] text-slate-400">SUNAT (notificaciones leídas) y SUNAFIL (capturas): a tiempo, fuera de plazo y pendientes (incluye lo vencido).</p>
               {progress && progress.mailboxes.length > 0 ? (
                 <MailboxBars rows={progress.mailboxes} onPick={openMailbox} />
               ) : (

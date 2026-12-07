@@ -3,31 +3,22 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import type { BuzonCutStatus, BuzonWeekDay } from '../../services/sunatInboxNotifications';
 import { formatDateTime } from '../../utils/format';
+import { BUZON_CUT } from './buzonCut';
+import { formatTimelinessDateCompact } from './timelinessConfig';
 
-const CUT: Record<Exclude<BuzonCutStatus, 'no_aplica'>, { label: string; cls: string; help: string }> = {
-  cumplido: { label: 'Cumplido', cls: 'bg-emerald-100 text-emerald-800', help: 'Todo leído antes del plazo.' },
-  fuera_de_hora: { label: 'Fuera de hora', cls: 'bg-amber-100 text-amber-800', help: 'Todo leído, pero se detectó después del plazo.' },
-  vencido: { label: 'Vencido', cls: 'bg-red-100 text-red-800', help: 'Pasó el plazo y quedan notificaciones sin leer.' },
-  pendiente: { label: 'Pendiente', cls: 'bg-orange-50 text-orange-800 ring-1 ring-orange-300', help: 'Hay sin leer y todavía hay plazo.' },
-  sin_novedades: { label: 'Sin novedades', cls: 'bg-slate-100 text-slate-500', help: 'No hubo nada que atender: no cuenta.' },
-  programado: { label: 'Por venir', cls: 'text-slate-500 ring-1 ring-slate-200', help: 'El corte todavía no llega.' },
-  sin_verificar: { label: 'Sin verificar', cls: 'bg-violet-100 text-violet-800', help: 'No hubo sincronización posterior al corte: actualice lo leído.' },
-  sin_sync: { label: 'Sin sincronizar', cls: 'bg-slate-200 text-slate-600', help: 'No se puede sincronizar: sigue con captura.' },
-};
-
-/** Lo que dicen las notificaciones sincronizadas sobre una carga, dentro de la tarjeta SUNAT. */
-export function BuzonCutNote({ status }: { status: BuzonCutStatus }) {
-  if (status === 'no_aplica') return null;
-  const cut = CUT[status];
+/** SUNAT en una carga: ya no se sube captura, lo dicen las notificaciones leídas. */
+export function BuzonCutNote({ status, deadline }: { status: BuzonCutStatus; deadline?: string }) {
+  const cut = status === 'no_aplica' ? null : BUZON_CUT[status];
   return (
-    <p className="m-0 flex items-center gap-1.5 text-2xs text-slate-500" title={cut.help}>
-      Según el buzón:
-      <span className={`rounded-full px-2 py-0.5 font-semibold ${cut.cls}`}>{cut.label}</span>
+    <p className="m-0 flex flex-wrap items-center gap-1.5 rounded-md bg-slate-50 px-2.5 py-1.5 text-2xs text-slate-600" title={cut?.help}>
+      <span className="text-xs font-semibold text-slate-800">SUNAT</span>
+      {cut ? <span className={`rounded-full px-2 py-0.5 font-semibold ${cut.cls}`}>{cut.label}</span> : <span className="text-slate-400">sin control en esta fecha</span>}
+      {cut && deadline ? <span className="tabular-nums text-slate-500">hasta {formatTimelinessDateCompact(deadline)}</span> : null}
     </p>
   );
 }
 
-/** Sin leer (rojo) y leídas (verde) de un día; al pulsar se ven los asuntos. */
+/** Pendientes de leer (rojo) y leídas (verde) de un día; al pulsar se ven los asuntos. */
 export function BuzonDayCell({ day, onOpen }: { day: BuzonWeekDay; onOpen: () => void }) {
   if (day.leidas + day.no_leidas === 0) return <span className="text-slate-300">·</span>;
   return (
@@ -38,10 +29,10 @@ export function BuzonDayCell({ day, onOpen }: { day: BuzonWeekDay; onOpen: () =>
       className="inline-flex flex-col items-center gap-0.5 rounded-md p-0.5 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
     >
       {day.no_leidas > 0 ? (
-        <span className="min-w-[1.6rem] rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white tabular-nums">{day.no_leidas}</span>
+        <span className="whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-2xs font-semibold text-white tabular-nums">{day.no_leidas} pend.</span>
       ) : null}
       {day.leidas > 0 ? (
-        <span className="min-w-[1.6rem] rounded-full bg-emerald-100 px-1.5 py-0.5 text-xs font-semibold text-emerald-800 tabular-nums">{day.leidas}</span>
+        <span className="whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-2xs font-semibold text-emerald-800 tabular-nums">{day.leidas} leíd.</span>
       ) : null}
     </button>
   );

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -12,8 +13,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// Notificaciones sincronizadas dentro de la tabla de Buzón SOL (informativo: todavía NO alimenta los paneles de cumplimiento,
-// que siguen midiendo las capturas subidas).
+// SUNAT en Buzón SOL se mide con las notificaciones sincronizadas (ya no con capturas): alimenta la tabla, el cumplimiento, los
+// indicadores y las tareas del asistente. SUNAFIL sigue con captura. Las semanas anteriores a BUZON_CONTROL_DESDE no cambian.
 //
 // Reglas (2026-12-07):
 //   - Solo cuentan las NOTIFICACIONES (tipo 2); los mensajes son informativos.
@@ -255,60 +256,27 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 		return res, nil
 	}
 
-	states := map[uint]models.SunatBuzonSync{}
-	var syncRows []models.SunatBuzonSync
-	if err := database.DB.Where("company_id IN ?", ids).Find(&syncRows).Error; err != nil {
-		return nil, err
-	}
-	for _, st := range syncRows {
-		states[st.CompanyID] = st
-	}
-
 	// Lo sin leer (de cualquier fecha) y lo publicado desde el inicio del control o desde la semana consultada.
 	from := desde
 	if weekStart.Before(from) {
 		from = weekStart
 	}
-	var msgs []models.SunatBuzonMessage
-	if err := database.DB.Omit("raw").
-		Where("company_id IN ? AND tipo = ? AND en_buzon = ?", ids, 2, true).
-		Where("leido = ? OR fec_publica >= ?", false, from).
-		Order("fec_publica DESC").Find(&msgs).Error; err != nil {
+	data, err := loadBuzonData(ids, from)
+	if err != nil {
 		return nil, err
-	}
-	byCompany := map[uint][]models.SunatBuzonMessage{}
-	for _, m := range msgs {
-		byCompany[m.CompanyID] = append(byCompany[m.CompanyID], m)
 	}
 
 	exempt := buzonWeekExempt(ids, cuts)
 	nextWeek := weekStart.AddDate(0, 0, 7)
 	for _, id := range ids {
 		row := BuzonWeekRow{CompanyID: id}
-		st, ok := states[id]
-		switch {
-		case !ok:
-			row.SyncError = "Nunca se sincronizó"
-		case st.Status == models.SunatBuzonStatusSinClave:
-			row.SyncError = "Sin clave SOL"
-		case st.Status == models.SunatBuzonStatusRechazadas:
-			row.SyncError = "SUNAT rechazó la clave SOL"
-		case st.LastSuccessAt == nil:
-			row.SyncError = "Aún no se pudo sincronizar"
-		default:
-			row.Synced = true
-		}
-		row.LastSyncAt = st.LastSuccessAt
+		row.Synced, row.SyncError, row.LastSyncAt = data.sync(id)
 
-		var counted []buzonNotif
-		for _, m := range byCompany[id] {
+		for _, m := range data.msgs[id] {
 			if m.FecPublica == nil {
 				continue
 			}
 			pub := m.FecPublica.In(time.Local)
-			if !pub.Before(desde) {
-				counted = append(counted, buzonNotif{published: pub, read: m.Leido, readAt: m.LeidoDetectadoAt})
-			}
 			switch {
 			case !pub.Before(weekStart) && pub.Before(nextWeek):
 				day := int(pub.Sub(weekStart).Hours() / 24)
@@ -323,18 +291,13 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 			}
 		}
 
+		counted := data.counted(id, desde)
 		for _, cut := range cuts {
 			if exempt[cut.periodYM][id] || cut.date.Before(desde) {
 				row.Cuts = append(row.Cuts, BuzonCorteNoAplica)
 				continue
 			}
-			prev := lastPrevCut
-			for _, c := range cuts {
-				if c.date.Before(cut.date) {
-					prev = c
-				}
-			}
-			row.Cuts = append(row.Cuts, evaluateBuzonCut(now, cut, prev, counted, row.Synced, st.LastSuccessAt))
+			row.Cuts = append(row.Cuts, evaluateBuzonCut(now, cut, previousCut(cuts, cut, lastPrevCut), counted, row.Synced, row.LastSyncAt))
 		}
 		res.Data = append(res.Data, row)
 	}
@@ -357,4 +320,189 @@ func buzonWeekExempt(ids []uint, cuts []buzonCut) map[string]map[uint]bool {
 		}
 	}
 	return exempt
+}
+
+// previousCut el corte anterior a `cut`: otro de la misma semana o el último de la semana pasada.
+func previousCut(cuts []buzonCut, cut, lastOfPreviousWeek buzonCut) buzonCut {
+	prev := lastOfPreviousWeek
+	for _, c := range cuts {
+		if c.date.Before(cut.date) {
+			prev = c
+		}
+	}
+	return prev
+}
+
+// buzonData notificaciones y estado de sincronización de un grupo de empresas.
+type buzonData struct {
+	states map[uint]models.SunatBuzonSync
+	msgs   map[uint][]models.SunatBuzonMessage
+}
+
+// loadBuzonData lo sin leer (de cualquier fecha) y lo publicado desde `from`.
+func loadBuzonData(ids []uint, from time.Time) (buzonData, error) {
+	data := buzonData{states: map[uint]models.SunatBuzonSync{}, msgs: map[uint][]models.SunatBuzonMessage{}}
+	var states []models.SunatBuzonSync
+	if err := database.DB.Where("company_id IN ?", ids).Find(&states).Error; err != nil {
+		return data, err
+	}
+	for _, st := range states {
+		data.states[st.CompanyID] = st
+	}
+	var msgs []models.SunatBuzonMessage
+	if err := database.DB.Omit("raw").
+		Where("company_id IN ? AND tipo = ? AND en_buzon = ?", ids, 2, true).
+		Where("leido = ? OR fec_publica >= ?", false, from).
+		Order("fec_publica DESC").Find(&msgs).Error; err != nil {
+		return data, err
+	}
+	for _, m := range msgs {
+		data.msgs[m.CompanyID] = append(data.msgs[m.CompanyID], m)
+	}
+	return data, nil
+}
+
+// sync si la empresa se puede medir con el buzón y, si no, por qué.
+func (d buzonData) sync(id uint) (synced bool, reason string, lastSuccess *time.Time) {
+	st, ok := d.states[id]
+	switch {
+	case !ok:
+		return false, "Nunca se sincronizó", nil
+	case st.Status == models.SunatBuzonStatusSinClave:
+		return false, "Sin clave SOL", st.LastSuccessAt
+	case st.Status == models.SunatBuzonStatusRechazadas:
+		return false, "SUNAT rechazó la clave SOL", st.LastSuccessAt
+	case st.LastSuccessAt == nil:
+		return false, "Aún no se pudo sincronizar", nil
+	}
+	return true, "", st.LastSuccessAt
+}
+
+// counted las notificaciones que cuentan para los cortes (publicadas desde el inicio del control).
+func (d buzonData) counted(id uint, desde time.Time) []buzonNotif {
+	var out []buzonNotif
+	for _, m := range d.msgs[id] {
+		if m.FecPublica == nil {
+			continue
+		}
+		if pub := m.FecPublica.In(time.Local); !pub.Before(desde) {
+			out = append(out, buzonNotif{published: pub, read: m.Leido, readAt: m.LeidoDetectadoAt})
+		}
+	}
+	return out
+}
+
+// ───────────────────── SUNAT en las casillas y en el cumplimiento ─────────────────────
+
+// SunatInboxStatusNoAplica lado SUNAT sin nada que atender: no cuenta en el resumen.
+const SunatInboxStatusNoAplica = "no_aplica"
+
+// buzonAutoWeek semanas en las que SUNAT ya no se captura: lo dicen las notificaciones.
+func buzonAutoWeek(weekStart time.Time) bool {
+	return !businessWeekEnd(weekStart).Before(BuzonControlDesde())
+}
+
+type buzonSunat struct {
+	status   string // BuzonCorte*
+	deadline time.Time
+}
+
+// buzonSunatByWeek estado de SUNAT según el buzón: semana (lunes) → empresa → número de carga. Solo trae las semanas
+// que ya se miden con notificaciones; las que no están siguen con captura.
+func buzonSunatByWeek(periodYM string, ids []uint, weekStarts []time.Time, now time.Time) map[string]map[uint]map[int]buzonSunat {
+	out := map[string]map[uint]map[int]buzonSunat{}
+	var auto []time.Time
+	for _, ws := range weekStarts {
+		if buzonAutoWeek(ws) {
+			auto = append(auto, ws)
+			out[formatWeekStart(ws)] = map[uint]map[int]buzonSunat{}
+		}
+	}
+	if len(auto) == 0 || len(ids) == 0 {
+		return out
+	}
+	desde := BuzonControlDesde()
+	data, err := loadBuzonData(ids, desde)
+	if err != nil {
+		log.Printf("[sunat_inbox] no se pudieron leer las notificaciones: %v", err)
+		return out
+	}
+	for _, ws := range auto {
+		cuts, fromCalendar := buzonWeekCuts(ws)
+		prevCuts, _ := buzonWeekCuts(ws.AddDate(0, 0, -7))
+		exempt := buzonWeekExempt(ids, cuts)
+		week := out[formatWeekStart(ws)]
+		for _, id := range ids {
+			synced, _, lastSuccess := data.sync(id)
+			counted := data.counted(id, desde)
+			slots := map[int]buzonSunat{}
+			for _, cut := range cuts {
+				// En una semana que cruza dos meses, cada periodo mira solo sus fechas del calendario.
+				if fromCalendar && cut.periodYM != periodYM {
+					continue
+				}
+				state := buzonSunat{status: BuzonCorteNoAplica, deadline: cut.deadline}
+				if !exempt[cut.periodYM][id] && !cut.date.Before(desde) {
+					state.status = evaluateBuzonCut(now, cut, previousCut(cuts, cut, prevCuts[len(prevCuts)-1]), counted, synced, lastSuccess)
+				}
+				slots[cut.slotIndex] = state
+			}
+			week[id] = slots
+		}
+	}
+	return out
+}
+
+// buzonTimeliness el veredicto de cumplimiento que equivale a cada estado del buzón.
+func buzonTimeliness(status string) string {
+	switch status {
+	case BuzonCorteCumplido:
+		return TimelinessOnTime
+	case BuzonCorteFueraDeHora:
+		return TimelinessLate
+	case BuzonCorteVencido:
+		return TimelinessMissing
+	case BuzonCorteSinNovedades, BuzonCorteNoAplica, "":
+		return TimelinessExempt
+	}
+	// Por venir, con plazo, sin verificar o sin poder sincronizar: todavía no está hecho.
+	return TimelinessPending
+}
+
+// side la casilla SUNAT tal como la muestra la tabla. Lo automático no lo verifica el supervisor.
+func (b buzonSunat) side() SunatInboxMailboxSide {
+	if b.status == "" {
+		b.status = BuzonCorteNoAplica
+	}
+	status := models.SupervisorMailboxStatusPendiente
+	switch b.status {
+	case BuzonCorteCumplido, BuzonCorteFueraDeHora:
+		status = models.SupervisorMailboxStatusVerificado
+	case BuzonCorteSinNovedades, BuzonCorteNoAplica:
+		status = SunatInboxStatusNoAplica
+	}
+	side := SunatInboxMailboxSide{Status: status, Buzon: b.status, Timeliness: UploadTimelinessDTO{Timeliness: buzonTimeliness(b.status)}}
+	if !b.deadline.IsZero() {
+		deadline := b.deadline
+		side.Timeliness.DueAt = &deadline
+	}
+	return side
+}
+
+// applyBuzonSunat reemplaza el lado SUNAT de las casillas de una semana que ya se mide con notificaciones.
+func applyBuzonSunat(slots []SunatInboxCaptureSlot, byWeek map[string]map[uint]map[int]buzonSunat, weekStart time.Time, companyID uint) {
+	week, auto := byWeek[formatWeekStart(weekStart)]
+	if !auto {
+		return
+	}
+	for i := range slots {
+		slots[i].Sunat = week[companyID][slots[i].SlotIndex].side()
+	}
+}
+
+// withBuzonSunat lo mismo para la casilla que se devuelve tras subir, verificar u observar SUNAFIL.
+func withBuzonSunat(dto SunatInboxCaptureSlot, periodYM string, companyID uint, weekStart time.Time) SunatInboxCaptureSlot {
+	slots := []SunatInboxCaptureSlot{dto}
+	applyBuzonSunat(slots, buzonSunatByWeek(periodYM, []uint{companyID}, []time.Time{weekStart}, time.Now()), weekStart, companyID)
+	return slots[0]
 }

@@ -20,6 +20,8 @@ function analyzeSlots(slots: SunatInboxCaptureSlot[]) {
   for (const sl of slots) {
     for (const side of [sl.sunat, sl.sunafil]) {
       switch (side.status) {
+        case 'no_aplica': // SUNAT sin nada que atender: no cuenta
+          break;
         case 'pendiente':
           anyPendiente = true;
           allVerificado = false;
@@ -59,6 +61,7 @@ export function countMailboxWeekProgress(slots: SunatInboxCaptureSlot[]): Mailbo
   const out: MailboxWeekProgress = { total: 0, pendiente: 0, cargado: 0, verificado: 0, observado: 0, opcional: 0 };
   for (const sl of slots) {
     for (const side of [sl.sunat, sl.sunafil]) {
+      if (side.buzon) continue; // SUNAT según el buzón: no es una captura que cargar o verificar
       out.total += 1;
       if (side.status === 'verificado') out.verificado += 1;
       else if (side.status === 'cargado') out.cargado += 1;

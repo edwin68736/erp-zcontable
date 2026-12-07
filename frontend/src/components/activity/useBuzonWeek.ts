@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchBuzonWeek, type BuzonCutStatus, type BuzonWeek, type BuzonWeekRow } from '../../services/sunatInboxNotifications';
+import { fetchBuzonWeek, type BuzonWeek, type BuzonWeekRow } from '../../services/sunatInboxNotifications';
 import { extractApiErrorMessage } from '../../utils/apiError';
 
 /** Notificaciones de SUNAT de las filas visibles; se vuelven a pedir cuando cambian las filas o la semana. */
@@ -32,18 +32,4 @@ export function useBuzonWeek(enabled: boolean, weekStart: string, companies: { c
   const rows = useMemo(() => new Map<number, BuzonWeekRow>((week?.data ?? []).map((r) => [r.company_id, r])), [week]);
 
   return { week, rows, error };
-}
-
-/** Estado según el buzón de la casilla «Carga N» del periodo mostrado. */
-export function buzonCutForSlot(
-  week: BuzonWeek | null,
-  row: BuzonWeekRow | undefined,
-  periodYm: string,
-  slotIndex: number,
-): BuzonCutStatus | null {
-  const cuts = week?.meta.cuts ?? [];
-  // Sin fechas en el calendario son miércoles y sábado: basta el número de carga (la semana puede cruzar dos meses).
-  const i = cuts.findIndex((c) => c.slot_index === slotIndex && (!week?.meta.from_calendar || c.period_ym === periodYm));
-  const status = i >= 0 ? row?.cuts?.[i] : undefined;
-  return status && status !== 'no_aplica' ? status : null;
 }

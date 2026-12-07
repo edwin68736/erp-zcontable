@@ -12,8 +12,8 @@ import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction
 import NotApplicableAction from '../../components/activity/NotApplicableAction';
 import LockedRowAction from '../../components/activity/LockedRowAction';
 import NotApplicableCarryOver from '../../components/activity/NotApplicableCarryOver';
-import { BuzonCutNote, BuzonDayCell, BuzonNotificationsModal, type BuzonModalData } from '../../components/activity/BuzonNotifications';
-import { buzonCutForSlot, useBuzonWeek } from '../../components/activity/useBuzonWeek';
+import { BuzonDayCell, BuzonNotificationsModal, type BuzonModalData } from '../../components/activity/BuzonNotifications';
+import { useBuzonWeek } from '../../components/activity/useBuzonWeek';
 import SunatAccessModal from '../../components/finance/SunatAccessModal';
 import LongTaskPanel from '../../components/LongTaskPanel';
 import { companyAccessCredentialsService, type CompanyAccessCredentialRow } from '../../services/companyAccessCredentials';
@@ -425,6 +425,11 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
   );
 
   const fixedColSpan = 7;
+  const soloSunafil = (slots: SunatInboxCaptureSlot[]) => slots.length > 0 && slots.every((s) => !!s.sunat.buzon);
+  const weekNarrow = rows.length > 0 && rows.every((r) => soloSunafil(r.slots));
+  const monthNarrow = (ws: string) => monthRows.length > 0 && monthRows.every((r) => soloSunafil(r.weeks[ws] ?? []));
+  const slotTd = (narrow: boolean) =>
+    `px-2 py-2 text-sm text-slate-700 border-t border-slate-100 align-top ${narrow ? 'min-w-[18.5rem] w-[18.5rem]' : 'min-w-[36.5rem] w-[36.5rem]'}`;
   const buzonCols = showBuzon ? DAY_NAMES.length + 1 : 0;
   const totalCols = scope === 'month' ? fixedColSpan + weekOptions.length * capturesPerWeek : fixedColSpan + buzonCols + capturesPerWeek;
 
@@ -432,7 +437,7 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
     <div className={PAGE_WORKSPACE_CLASS}>
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
-          <PageHeading hint={`Capturas por semana laborable (lun–sáb). Configuración actual: ${capturesPerWeek} carga ${capturesPerWeek === 1 ? '' : 's'} por semana en Ajustes.`}>Buzón SOL SUNAT – SUNAFIL</PageHeading>
+          <PageHeading hint={`SUNAT se controla con las notificaciones del buzón (por día) y SUNAFIL con la captura. Semana laborable lun–sáb; ${capturesPerWeek} carga${capturesPerWeek === 1 ? '' : 's'} por semana en Ajustes.`}>Buzón SOL SUNAT – SUNAFIL</PageHeading>
         </div>
         <Link to={homePath} className="text-primary-700 text-sm font-medium hover:underline shrink-0 whitespace-nowrap">
           ← Volver
@@ -582,7 +587,7 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 border-b border-slate-100 bg-slate-50/80 text-xs text-slate-600">
           <span>{contextLabel}</span>
           {showBuzon && buzon.week ? (
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1" title="Informativo: el cumplimiento se sigue midiendo con las capturas.">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="font-semibold">Notificaciones SUNAT:</span>
               <span className="inline-flex items-center gap-1">
                 <span className="h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden />
@@ -610,6 +615,7 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                     <th className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('name')}>Razón social</th>
                     <th className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('ruc')}>RUC</th>
                     <th className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('assistant')}>Asistente</th>
+                    <th className={TH}>Resumen</th>
                     {showBuzon
                       ? dates.map((d, i) => (
                           <th key={d} className={`${TH_DAY} ${d === today ? 'bg-primary-50 text-primary-800' : ''}`}>
@@ -626,10 +632,9 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                         Anteriores
                       </th>
                     ) : null}
-                    <th className={TH}>Resumen</th>
                     <th className={TH} />
                     {slotIndices.map((idx) => (
-                      <MailboxCaptureSlotHeader key={idx} slotIndex={idx} totalSlots={capturesPerWeek} />
+                      <MailboxCaptureSlotHeader key={idx} slotIndex={idx} totalSlots={capturesPerWeek} narrow={weekNarrow} />
                     ))}
                   </tr>
                 </thead>
@@ -677,6 +682,23 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                         <td className={`${TD} bg-white group-hover:bg-slate-50`} style={frozenIdBodyCellStyle('assistant')} title={row.assistant_username}>
                           <span className="block truncate">{row.assistant_username || '—'}</span>
                         </td>
+                        <td className={TD}>
+                          {/* Suspendida es un overlay global del periodo (§5.9.7/§5.9.8), no un
+                              estado más del buzón — pisa el label/color acá en vez de mostrarse
+                              aparte junto a la razón social (mismo criterio que Detracciones y
+                              Preliminar de Ventas). */}
+                          <span
+                            className={`inline-block whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium ${
+                              row.suspendida
+                                ? 'bg-purple-100 text-purple-900'
+                                : row.no_corresponde
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : mailboxStatusBadgeClass(row.summary_status)
+                            }`}
+                          >
+                            {row.suspendida ? 'Suspendida' : row.no_corresponde ? 'No corresponde' : mailboxStatusLabel(row.summary_status)}
+                          </span>
+                        </td>
                         {!showBuzon ? null : sinDatos ? (
                           <td colSpan={buzonCols} className={`${TD_DAY} text-xs text-amber-700 whitespace-nowrap`}>
                             {notif?.sync_error}
@@ -710,23 +732,6 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                             </td>
                           </>
                         )}
-                        <td className={TD}>
-                          {/* Suspendida es un overlay global del periodo (§5.9.7/§5.9.8), no un
-                              estado más del buzón — pisa el label/color acá en vez de mostrarse
-                              aparte junto a la razón social (mismo criterio que Detracciones y
-                              Preliminar de Ventas). */}
-                          <span
-                            className={`inline-block whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium ${
-                              row.suspendida
-                                ? 'bg-purple-100 text-purple-900'
-                                : row.no_corresponde
-                                  ? 'bg-slate-200 text-slate-700'
-                                  : mailboxStatusBadgeClass(row.summary_status)
-                            }`}
-                          >
-                            {row.suspendida ? 'Suspendida' : row.no_corresponde ? 'No corresponde' : mailboxStatusLabel(row.summary_status)}
-                          </span>
-                        </td>
                         <td className={TD}>
                           <div className="flex items-center gap-1.5">
                             {row.suspendida || row.no_corresponde ? (
@@ -782,15 +787,13 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                           </td>
                         ) : slotIndices.map((idx) => {
                           const slot = row.slots.find((s) => s.slot_index === idx) ?? EMPTY_SLOT_FALLBACK(idx);
-                          const cut = showBuzon ? buzonCutForSlot(buzon.week, notif, periodYm, idx) : null;
                           return (
-                            <td key={idx} className="px-2 py-2 text-sm text-slate-700 border-t border-slate-100 align-top min-w-[36.5rem] w-[36.5rem]">
+                            <td key={idx} className={slotTd(weekNarrow)}>
                               <MailboxCaptureSlotCell
                                 slot={slot}
                                 canUpload={canUpload && !row.suspendida && !row.no_corresponde}
                                 canVerify={canVerify && !row.suspendida && !row.no_corresponde}
                                 uploadKey={`${row.company_id}-${weekStart}`}
-                                sunatNote={cut ? <BuzonCutNote status={cut} /> : undefined}
                                 onUpload={(slotIndex, mailboxType, file) =>
                                   handleUpload(row.company_id, slotIndex, mailboxType, file)
                                 }
@@ -835,7 +838,7 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                   <tr className="bg-slate-50" style={{ position: 'sticky', top: headRow1H, zIndex: Z_HEAD_ROW }}>
                     {weekOptions.flatMap((w) =>
                       slotIndices.map((idx) => (
-                        <MailboxCaptureSlotHeader key={`${w.week_start}-${idx}`} slotIndex={idx} totalSlots={capturesPerWeek} />
+                        <MailboxCaptureSlotHeader key={`${w.week_start}-${idx}`} slotIndex={idx} totalSlots={capturesPerWeek} narrow={monthNarrow(w.week_start)} />
                       )),
                     )}
                   </tr>
@@ -931,7 +934,7 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                               return (
                                 <td
                                   key={`${w.week_start}-${idx}`}
-                                  className="px-2 py-2 text-sm text-slate-700 border-t border-slate-100 align-top min-w-[36.5rem] w-[36.5rem]"
+                                  className={slotTd(monthNarrow(w.week_start))}
                                 >
                                   <MailboxCaptureSlotCell
                                     slot={slot}

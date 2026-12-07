@@ -386,7 +386,7 @@ const ModulePendingModal = ({
         <div className="min-h-0 flex-1 overflow-y-auto">
           {module.planilla && module.planilla.by_assistant.length > 0 ? <PlanillaLoadTable load={module.planilla} /> : null}
           {module.comprobantes && module.comprobantes.by_assistant.length > 0 ? <ComprobantesTable load={module.comprobantes} /> : null}
-          {overview !== undefined ? overview : module.by_digit && module.by_digit.length > 0 ? <DigitConsolidated byDigit={module.by_digit} filter={filter} onFilter={setFilter} ready={detail != null} unit={module.key === 'sunat_inbox' ? 'cada captura semanal (SUNAT y SUNAFIL) cuenta por separado' : undefined} /> : null}
+          {overview !== undefined ? overview : module.by_digit && module.by_digit.length > 0 ? <DigitConsolidated byDigit={module.by_digit} filter={filter} onFilter={setFilter} ready={detail != null} unit={module.key === 'sunat_inbox' ? 'cada control semanal (SUNAT y SUNAFIL) cuenta por separado' : undefined} /> : null}
 
           <div className="space-y-2 border-b border-slate-100 px-5 py-3">
             <input
@@ -432,7 +432,7 @@ const ModulePendingModal = ({
             ) : null}
             {detailError ? <p className="m-0 text-[11px] text-amber-700">No se pudo cargar el detalle completo: se muestran solo las tareas por hacer.</p> : null}
             {module.key === 'sunat_inbox' ? (
-              <p className="m-0 text-[11px] text-slate-500">Buzón SOL: una fila por empresa con sus capturas sin hacer (cada semana, SUNAT y SUNAFIL por separado).</p>
+              <p className="m-0 text-[11px] text-slate-500">Buzón SOL: una fila por empresa con sus controles sin hacer (SUNAT: notificaciones sin leer; SUNAFIL: capturas).</p>
             ) : null}
           </div>
 

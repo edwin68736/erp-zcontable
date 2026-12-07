@@ -74,7 +74,8 @@ func (s *SupervisorService) SunatInboxDashboardSummary(p SupervisorDashboardPara
 }
 
 // sunatInboxEachVerdict recorre cada slot real del período de cada empresa y entrega el veredicto de
-// puntualidad de SUNAT y de SUNAFIL (un slot sin subida cuenta como pendiente/vencido según su plazo).
+// puntualidad de SUNAT y de SUNAFIL (un slot sin subida cuenta como pendiente/vencido según su plazo). Desde que SUNAT se mide
+// con las notificaciones del buzón (buzonAutoWeek), su veredicto sale de ahí y no de capturas.
 // Lo usan el agregado de cumplimiento y los indicadores por asistente, para que cuenten exactamente lo mismo.
 func sunatInboxEachVerdict(periodYM string, companyIDs []uint, realSlots []sunatInboxRealSlot, visit func(companyID uint, sunat, sunafil string)) {
 	// Suspendida es global por control desde §5.9.7 — se lee para todas las empresas del alcance,
@@ -130,6 +131,15 @@ func sunatInboxEachVerdict(periodYM string, companyIDs []uint, realSlots []sunat
 	}
 
 	noCorresponde := notApplicableCompanies(periodYM, models.SupervisorDeclSunatInbox, companyIDs)
+	weekStarts := []time.Time{}
+	seenWeek := map[string]bool{}
+	for _, rs := range realSlots {
+		if key := formatWeekStart(rs.weekStart); !seenWeek[key] {
+			seenWeek[key] = true
+			weekStarts = append(weekStarts, rs.weekStart)
+		}
+	}
+	buzonWeeks := buzonSunatByWeek(periodYM, companyIDs, weekStarts, time.Now())
 	for _, cid := range companyIDs {
 		ctrl, hasCtrl := ctrlByCompany[cid]
 		exempt := (hasCtrl && ctrl.Suspendida) || noCorresponde[cid]
@@ -147,7 +157,14 @@ func sunatInboxEachVerdict(periodYM string, companyIDs []uint, realSlots []sunat
 			if rs.ruleID != nil {
 				rule = ruleByID[*rs.ruleID]
 			}
-			visit(cid, sunatInboxSlotTimeliness(rs.dueDate, rule, sunatUploaded, exempt), sunatInboxSlotTimeliness(rs.dueDate, rule, sunafilUploaded, exempt))
+			sunat := sunatInboxSlotTimeliness(rs.dueDate, rule, sunatUploaded, exempt)
+			if week, auto := buzonWeeks[formatWeekStart(rs.weekStart)]; auto {
+				sunat = buzonTimeliness(week[cid][rs.slotIndex].status)
+				if exempt {
+					sunat = TimelinessExempt
+				}
+			}
+			visit(cid, sunat, sunatInboxSlotTimeliness(rs.dueDate, rule, sunafilUploaded, exempt))
 		}
 	}
 }

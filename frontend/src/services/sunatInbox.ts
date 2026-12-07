@@ -3,6 +3,8 @@ import client from '../api/client';
 export type MailboxType = 'sunat' | 'sunafil';
 
 export interface SunatInboxMailboxSide {
+  /** Solo SUNAT: estado según las notificaciones del buzón. Si viene, no hay captura que subir. */
+  buzon?: import('./sunatInboxNotifications').BuzonCutStatus;
   status: string;
   attachment_id?: number;
   file_name?: string;

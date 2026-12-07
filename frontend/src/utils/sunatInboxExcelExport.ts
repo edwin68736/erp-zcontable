@@ -4,6 +4,7 @@ import type { SunatInboxCaptureSlot, SunatInboxExportRow, SunatInboxMailboxSide,
 import { mailboxSideStatusLabel, mailboxStatusLabel } from '../components/activity/sunatInboxConfig';
 import { timelinessLabel } from '../components/activity/timelinessConfig';
 import { summarizeMailboxSlots } from './mailboxCaptureUtils';
+import { BUZON_CUT } from '../components/activity/buzonCut';
 
 const DAY_NAMES = ['DOMINGO', 'LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO'];
 
@@ -37,6 +38,19 @@ export type MailboxExcelCompanyFlags = { suspendida?: boolean; noCorresponde?: b
 export function mailboxExcelCell(side: SunatInboxMailboxSide | undefined, flags: MailboxExcelCompanyFlags): { text: string; argb?: string } {
   if (flags.suspendida) return { text: 'SUSPENDIDA', argb: MAILBOX_EXCEL_FILL.suspendida };
   if (flags.noCorresponde) return { text: 'NO CORRESPONDE', argb: MAILBOX_EXCEL_FILL.noCorresponde };
+
+  // SUNAT según las notificaciones del buzón: el estado del corte y el mismo color de puntualidad.
+  if (side?.buzon) {
+    if (side.buzon === 'no_aplica') return { text: '—' };
+    const code = side.timeliness?.timeliness;
+    const byCode: Record<string, string> = {
+      on_time: MAILBOX_EXCEL_FILL.aTiempo,
+      late: MAILBOX_EXCEL_FILL.fueraDePlazo,
+      missing: MAILBOX_EXCEL_FILL.vencido,
+      pending: MAILBOX_EXCEL_FILL.pendiente,
+    };
+    return { text: BUZON_CUT[side.buzon].label.toUpperCase(), argb: code ? byCode[code] : undefined };
+  }
 
   const raw = (side?.status ?? '').trim().toLowerCase();
   const status = ['cargado', 'verificado', 'observado'].includes(raw) ? raw : 'pendiente';
