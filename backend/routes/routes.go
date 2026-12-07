@@ -311,6 +311,8 @@ func Setup(app *fiber.App) {
 	sup.Get("/activity-modules/sunat-inbox", middleware.RequirePermission(rbac.SupervisorsControlsView), supervisorCtrl.SunatInboxListAPI)
 	sup.Get("/activity-modules/sunat-inbox/export", middleware.RequirePermission(rbac.SupervisorsControlsView), supervisorCtrl.SunatInboxExportAPI)
 	sup.Get("/activity-modules/sunat-inbox/month", middleware.RequirePermission(rbac.SupervisorsControlsView), supervisorCtrl.SunatInboxMonthListAPI)
+	// Semana con las notificaciones sincronizadas: muestra asuntos del buzón, así que exige además el permiso de Notificaciones SUNAT.
+	sup.Get("/activity-modules/sunat-inbox/notifications", middleware.RequirePermission(rbac.SupervisorsControlsView), middleware.RequirePermission(rbac.CompanyCredentialsView), supervisorCtrl.SunatInboxNotificationsAPI)
 	sup.Get("/activity-modules/sunat-inbox/companies/:companyId", middleware.RequirePermission(rbac.SupervisorsControlsView), supervisorCtrl.SunatInboxDetailAPI)
 	sup.Post("/activity-modules/sunat-inbox/companies/:companyId/slots/:slotIndex/upload", middleware.RequirePermission(rbac.SupervisorsAttachmentsUpload), supervisorCtrl.SunatInboxUploadAPI)
 	sup.Post("/activity-modules/sunat-inbox/slots/:slotId/verify", middleware.RequirePermission(rbac.SupervisorsDeclarationsApprove), supervisorCtrl.SunatInboxVerifySlotAPI)

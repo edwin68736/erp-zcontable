@@ -465,6 +465,12 @@ func (s *SunatBuzonService) persist(st *models.SunatBuzonSync, items []buzonItem
 		dest := int(it.row.IndDesta) == 1
 		adj := int(it.row.CantidadArchAdj)
 		if cur, ok := byCod[cod]; ok {
+			switch {
+			case !leido:
+				cur.LeidoDetectadoAt = nil
+			case !cur.Leido:
+				cur.LeidoDetectadoAt = &now
+			}
 			cur.Tipo, cur.Leido, cur.Urgente, cur.Destacado, cur.Adjuntos = it.tipo, leido, urg, dest, adj
 			cur.EnBuzon, cur.LastSeenAt, cur.Raw = true, now, it.raw
 			if err := tx.Save(cur).Error; err != nil {
@@ -485,6 +491,10 @@ func (s *SunatBuzonService) persist(st *models.SunatBuzonSync, items []buzonItem
 			// En la primera sincronización todo es "lo que ya había": solo se marca nuevo lo que aparece después.
 			EsNuevo:     baseline,
 			FirstSeenAt: now, LastSeenAt: now, Raw: it.raw,
+		}
+		// Apareció ya leído después de la primera sincronización: se leyó entre la pasada anterior y esta.
+		if leido && baseline {
+			m.LeidoDetectadoAt = &now
 		}
 		if err := tx.Create(&m).Error; err != nil {
 			tx.Rollback()

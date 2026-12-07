@@ -367,9 +367,20 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
         <div>
           <PageHeading hint={`Capturas por semana laborable (lun–sáb). Configuración actual: ${capturesPerWeek} carga ${capturesPerWeek === 1 ? '' : 's'} por semana en Ajustes.`}>Buzón SOL SUNAT – SUNAFIL</PageHeading>
         </div>
-        <Link to={homePath} className="text-primary-700 text-sm font-medium hover:underline shrink-0 whitespace-nowrap">
-          ← Volver
-        </Link>
+        <div className="flex shrink-0 items-center gap-3">
+          {auth.hasPermission(P.companyCredentialsView) ? (
+            <Link
+              to={`${activityModulePath(workspace, 'sunat-inbox')}/notificaciones`}
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700"
+            >
+              <i className="fas fa-bell text-xs" aria-hidden />
+              Notificaciones por día (nuevo)
+            </Link>
+          ) : null}
+          <Link to={homePath} className="text-primary-700 text-sm font-medium hover:underline whitespace-nowrap">
+            ← Volver
+          </Link>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-end gap-3 bg-white rounded-xl border border-slate-200 p-3 shadow-sm">

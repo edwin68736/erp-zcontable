@@ -30,6 +30,9 @@ type SunatBuzonMessage struct {
 	Leido     bool `gorm:"not null;default:false" json:"leido"`
 	Urgente   bool `gorm:"not null;default:false" json:"urgente"`
 	Destacado bool `gorm:"not null;default:false" json:"destacado"`
+	// LeidoDetectadoAt cuándo una sincronización lo vio leído por primera vez (SUNAT no dice cuándo se leyó). Vacío si ya
+	// estaba leído en la primera sincronización de la empresa o antes de existir este dato.
+	LeidoDetectadoAt *time.Time `json:"leido_detectado_at,omitempty"`
 	// EnBuzon false si SUNAT dejó de listarlo (eliminado o movido a otra carpeta).
 	EnBuzon bool `gorm:"not null;default:true" json:"en_buzon"`
 	// EsNuevo apareció en una sincronización posterior a la primera y nadie lo ha marcado como visto aún.
