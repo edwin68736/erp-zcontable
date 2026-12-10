@@ -227,7 +227,7 @@ const SunatInboxDetailPage = ({ workspace }: SunatInboxDetailPageProps) => {
             {detail.suspendida || detail.no_corresponde
               ? 'Solo consulta: en este periodo no se puede registrar nada.'
               : detail.slots.some((s) => s.sunat.buzon)
-              ? 'SUNAT se controla con las notificaciones del buzón: léalas en SUNAT y actualice lo leído. Solo se sube la captura de SUNAFIL.'
+              ? 'SUNAT se controla día por día con las notificaciones del buzón: léalas en SUNAT el mismo día (lun–sáb, hasta las 18:00) y actualice lo leído. Solo se sube la captura de SUNAFIL.'
               : canUpload
               ? 'Suba PDF o imagen por buzón (SUNAT / SUNAFIL). Use Ver para previsualizar o Descargar para guardar el archivo.'
               : 'Revise las capturas. Solo el asistente puede subir archivos; el supervisor puede verificar.'}

@@ -27,6 +27,7 @@ func TestSunatSeMideConLasNotificaciones(t *testing.T) {
 	if err := db.Create(&models.SunatBuzonSync{CompanyID: co.ID, Status: "ok", LastSuccessAt: &now}).Error; err != nil {
 		t.Fatalf("sync: %v", err)
 	}
+	// Publicada el martes a las 9:00: se lee ese martes o no se leyó.
 	published := wednesday.AddDate(0, 0, -1).Add(9 * time.Hour)
 	msg := models.SunatBuzonMessage{CompanyID: co.ID, Tipo: 2, FecPublica: &published, EnBuzon: true}
 	if err := db.Create(&msg).Error; err != nil {
@@ -45,15 +46,16 @@ func TestSunatSeMideConLasNotificaciones(t *testing.T) {
 			t.Fatalf("%s: a tiempo/tarde/vencido/pendiente/exento = %s, want %s", step, have, expected)
 		}
 	}
-	// SUNAFIL sin captura siempre es 1 vencido; lo que cambia es SUNAT.
+	// SUNAFIL sin captura siempre es 1 vencido; lo que cambia es SUNAT (una unidad por día con notificaciones).
 	check("sin leer", ComplianceSummary{Missing: 2})
 
-	readAt := wednesday.Add(9 * time.Hour)
+	readAt := published.Add(6 * time.Hour)
 	db.Model(&msg).Updates(map[string]interface{}{"leido": true, "leido_detectado_at": readAt})
-	check("leída a tiempo", ComplianceSummary{OnTime: 1, Missing: 1})
+	check("leída el mismo día", ComplianceSummary{OnTime: 1, Missing: 1})
 
-	db.Model(&msg).Update("leido_detectado_at", wednesday.Add(15*time.Hour))
-	check("leída tarde", ComplianceSummary{Late: 1, Missing: 1})
+	// No existe la lectura tardía: leída al día siguiente es como no leída ese día.
+	db.Model(&msg).Update("leido_detectado_at", published.AddDate(0, 0, 1).Add(1*time.Hour))
+	check("leída al día siguiente", ComplianceSummary{Missing: 2})
 
 	db.Model(&models.SunatBuzonSync{}).Where("company_id = ?", co.ID).Update("status", models.SunatBuzonStatusSinClave)
 	check("sin clave SOL", ComplianceSummary{Missing: 1, Pending: 1})

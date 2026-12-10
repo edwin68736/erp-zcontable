@@ -1,9 +1,7 @@
 package services
 
 import (
-	"log"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
@@ -16,27 +14,32 @@ import (
 // SUNAT en Buzón SOL se mide con las notificaciones sincronizadas (ya no con capturas): alimenta la tabla, el cumplimiento, los
 // indicadores y las tareas del asistente. SUNAFIL sigue con captura. Las semanas anteriores a BUZON_CONTROL_DESDE no cambian.
 //
-// Reglas (2026-12-07):
+// Reglas (2026-12-10): el control es DIARIO, de lunes a sábado (el domingo no se trabaja).
 //   - Solo cuentan las NOTIFICACIONES (tipo 2); los mensajes son informativos.
-//   - Cada corte (miércoles y sábado, o los del calendario) exige que no queden sin leer las publicadas hasta el día anterior.
-//   - Una empresa sin nada que atender sale «sin novedades»: no se cuenta ni a favor ni en contra.
+//   - Cada notificación se atiende el día en que SUNAT la publica; si sale después de las 18:00 o en domingo, el siguiente día de
+//     trabajo. Ese día termina a las 18:00.
+//   - Leída ese día = cumplida. No hay «lectura tardía»: si se leyó al día siguiente, esa notificación queda como no leída ese
+//     día (la hora de lectura se guarda y se muestra, para saber que sí se leyó, pero después).
+//   - Un día sin notificaciones sale «sin novedades»: no se cuenta ni a favor ni en contra.
 //   - Solo cuentan las publicadas desde BUZON_CONTROL_DESDE; las anteriores se muestran aparte.
-//   - SUNAT no dice cuándo se leyó: vale la hora en que una sincronización lo detectó.
+//   - SUNAT no dice cuándo se leyó: vale la hora en que una sincronización lo detectó. La sincronización de la madrugada
+//     (antes de las 7:00) cierra el día anterior, porque de noche nadie lee.
 
 const (
-	BuzonCorteProgramado   = "programado"    // todavía no llega y no hay nada que atender
-	BuzonCortePendiente    = "pendiente"     // hay sin leer y el plazo no vence
-	BuzonCorteCumplido     = "cumplido"      // todo leído antes del plazo
-	BuzonCorteFueraDeHora  = "fuera_de_hora" // todo leído, pero se detectó después del plazo
-	BuzonCorteVencido      = "vencido"       // plazo vencido y quedan sin leer
+	BuzonCorteProgramado   = "programado"    // día por venir sin nada que atender
+	BuzonCortePendiente    = "pendiente"     // hay sin leer y el día aún no cierra
+	BuzonCorteCumplido     = "cumplido"      // todo leído dentro del día
+	BuzonCorteVencido      = "vencido"       // el día cerró y quedaron sin leer
 	BuzonCorteSinNovedades = "sin_novedades" // no hubo nada que atender
-	BuzonCorteSinVerificar = "sin_verificar" // no hubo sincronización posterior al corte: no se puede saber
+	BuzonCorteSinVerificar = "sin_verificar" // no hubo sincronización posterior al cierre: no se puede saber
 	BuzonCorteSinSync      = "sin_sync"      // la empresa no se puede sincronizar (sin clave o rechazada)
-	BuzonCorteNoAplica     = "no_aplica"     // suspendida o «no corresponde»
+	BuzonCorteNoAplica     = "no_aplica"     // suspendida, «no corresponde» o antes del inicio del control
 
 	buzonControlDesdeDefault = "2026-12-07"
-	buzonCorteHoraDefault    = 10*time.Hour + 30*time.Minute
+	buzonCierre              = 18 * time.Hour // hora en que termina el día de control
+	buzonGraciaCierre        = 13 * time.Hour // hasta las 7:00 del día siguiente se acepta la lectura que detecta la sincronización de la madrugada
 	buzonWeekItemsMax        = 50
+	buzonWeekDays            = 6 // lunes a sábado
 )
 
 // BuzonControlDesde primer día cuyas notificaciones cuentan (variable BUZON_CONTROL_DESDE, AAAA-MM-DD).
@@ -49,48 +52,59 @@ func BuzonControlDesde() time.Time {
 	return time.Time{}
 }
 
-type buzonCut struct {
-	date, deadline time.Time
-	periodYM       string
-	slotIndex      int // casilla de captura (SUNAFIL) que le corresponde en su periodo
+// buzonDate el día calendario a medianoche (hora local).
+func buzonDate(t time.Time) time.Time {
+	y, m, d := t.In(time.Local).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 }
 
-// buzonWeekCuts los cortes de la semana: las fechas del calendario (actividades de Buzón) y, si no hay ninguna, miércoles y
-// sábado a las 10:30.
-func buzonWeekCuts(weekStart time.Time) (cuts []buzonCut, fromCalendar bool) {
-	end := businessWeekEnd(weekStart)
-	periods := []string{weekStart.Format("2006-01")}
-	if p := end.Format("2006-01"); p != periods[0] {
-		periods = append(periods, p)
+// buzonDueDay el día en que hay que leer una notificación: el de su publicación; si salió después del cierre o en domingo, el
+// siguiente día de trabajo.
+func buzonDueDay(published time.Time) time.Time {
+	pub := published.In(time.Local)
+	day := buzonDate(pub)
+	if !pub.Before(day.Add(buzonCierre)) {
+		day = day.AddDate(0, 0, 1)
 	}
-	for _, period := range periods {
-		acts, err := CalendarActivitiesForType(period, models.CalendarActivitySunatInbox)
-		if err != nil {
-			continue
+	for day.Weekday() == time.Sunday {
+		day = day.AddDate(0, 0, 1)
+	}
+	return day
+}
+
+// buzonWeekDates lunes a sábado de la semana que empieza en `weekStart`.
+func buzonWeekDates(weekStart time.Time) [buzonWeekDays]time.Time {
+	var out [buzonWeekDays]time.Time
+	for i := range out {
+		out[i] = weekStart.AddDate(0, 0, i)
+	}
+	return out
+}
+
+// buzonDayIndex posición (0 = lunes) de `day` en la semana; -1 si no es de esa semana, 5 para el domingo.
+func buzonDayIndex(weekStart, day time.Time) int {
+	for i := 0; i < 7; i++ {
+		if weekStart.AddDate(0, 0, i).Format("2006-01-02") == day.Format("2006-01-02") {
+			return min(i, buzonWeekDays-1)
 		}
-		var inWeek []buzonCut
-		for _, a := range acts {
-			d, err := dueDateForActivity(period, a.DueDay)
-			if err != nil || d.Before(weekStart) || d.After(end) {
-				continue
-			}
-			rule, _ := LoadActiveActivityRule(a.ActivityRuleID)
-			inWeek = append(inWeek, buzonCut{date: d, deadline: BuildUploadDeadline(d, rule), periodYM: period})
+	}
+	return -1
+}
+
+// buzonPeriodDays los días de control de un mes (lunes a sábado desde el inicio del control).
+func buzonPeriodDays(periodYM string) []time.Time {
+	first, err := time.ParseInLocation("2006-01", periodYM, time.Local)
+	if err != nil {
+		return nil
+	}
+	desde := BuzonControlDesde()
+	var out []time.Time
+	for d := first; d.Month() == first.Month(); d = d.AddDate(0, 0, 1) {
+		if d.Weekday() != time.Sunday && !d.Before(desde) {
+			out = append(out, d)
 		}
-		sort.Slice(inWeek, func(i, j int) bool { return inWeek[i].date.Before(inWeek[j].date) })
-		for i := range inWeek {
-			inWeek[i].slotIndex = i + 1
-		}
-		cuts = append(cuts, inWeek...)
 	}
-	if len(cuts) > 0 {
-		return cuts, true
-	}
-	for i, offset := range []int{2, 5} {
-		d := weekStart.AddDate(0, 0, offset)
-		cuts = append(cuts, buzonCut{date: d, deadline: d.Add(buzonCorteHoraDefault), periodYM: d.Format("2006-01"), slotIndex: i + 1})
-	}
-	return cuts, false
+	return out
 }
 
 type buzonNotif struct {
@@ -99,48 +113,69 @@ type buzonNotif struct {
 	readAt    *time.Time // nil con read=true: ya estaba leída cuando se empezó a registrar
 }
 
-// evaluateBuzonCut estado de un corte. `notifs` son las notificaciones que cuentan (desde el inicio del control). A cada corte le
-// tocan las publicadas desde el día del corte anterior (`prev`) y las de antes que seguían sin leer cuando venció su plazo.
-func evaluateBuzonCut(now time.Time, cut, prev buzonCut, notifs []buzonNotif, synced bool, lastSuccess *time.Time) string {
+// readInDay si la notificación estaba leída dentro del día que le tocaba (no hay lectura tardía).
+func (n buzonNotif) readInDay(day time.Time) bool {
+	return n.read && (n.readAt == nil || !n.readAt.After(day.Add(buzonCierre+buzonGraciaCierre)))
+}
+
+// evaluateBuzonDay estado de un día de control. `notifs` son las notificaciones que cuentan (desde el inicio del control).
+func evaluateBuzonDay(now, day time.Time, notifs []buzonNotif, synced bool, lastSuccess *time.Time) string {
 	if !synced {
 		return BuzonCorteSinSync
 	}
 	total, unread := 0, 0
-	var lastRead time.Time
 	for _, n := range notifs {
-		if !n.published.Before(cut.date) { // publicada el día del corte o después: es del siguiente
+		if !buzonDueDay(n.published).Equal(day) {
 			continue
 		}
-		if n.published.Before(prev.date) && n.read && (n.readAt == nil || !n.readAt.After(prev.deadline)) {
-			continue // ya se atendió en un corte anterior
-		}
 		total++
-		switch {
-		case !n.read:
+		if !n.readInDay(day) {
 			unread++
-		case n.readAt != nil && n.readAt.After(lastRead):
-			lastRead = *n.readAt
 		}
 	}
 	syncedSince := func(t time.Time) bool { return lastSuccess != nil && !lastSuccess.Before(t) }
+	closing := day.Add(buzonCierre)
 	switch {
-	case total == 0 && now.Before(cut.date):
+	case total == 0 && now.Before(day):
 		return BuzonCorteProgramado
-	case total == 0 && !syncedSince(cut.date):
+	case total == 0 && !syncedSince(day):
 		return BuzonCorteSinVerificar
 	case total == 0:
 		return BuzonCorteSinNovedades
-	case unread == 0 && lastRead.After(cut.deadline):
-		return BuzonCorteFueraDeHora
 	case unread == 0:
 		return BuzonCorteCumplido
-	case !now.After(cut.deadline):
+	case !now.After(closing):
 		return BuzonCortePendiente
-	case !syncedSince(cut.deadline):
+	case !syncedSince(closing):
 		return BuzonCorteSinVerificar
 	default:
 		return BuzonCorteVencido
 	}
+}
+
+// buzonWeekEstado la columna Estado: el de hoy en la semana en curso, el resumen de los días en una semana pasada y
+// «programado» en una futura.
+func buzonWeekEstado(days [buzonWeekDays]string, weekStart, now time.Time) string {
+	today := buzonDate(now)
+	if today.Before(weekStart) {
+		return BuzonCorteProgramado
+	}
+	if i := buzonDayIndex(weekStart, today); i >= 0 {
+		return days[i]
+	}
+	has := map[string]bool{}
+	for _, s := range days {
+		has[s] = true
+	}
+	for _, s := range []string{BuzonCorteVencido, BuzonCorteSinSync, BuzonCorteSinVerificar, BuzonCortePendiente, BuzonCorteCumplido, BuzonCorteSinNovedades} {
+		if has[s] {
+			return s
+		}
+	}
+	if has[BuzonCorteProgramado] {
+		return BuzonCorteProgramado
+	}
+	return BuzonCorteNoAplica
 }
 
 // ───────────────────────────── Listado semanal ─────────────────────────────
@@ -149,13 +184,18 @@ type BuzonWeekItem struct {
 	Asunto   string     `json:"asunto"`
 	Fecha    *time.Time `json:"fecha,omitempty"`
 	Etiqueta string     `json:"etiqueta"`
-	Leido    bool       `json:"leido"`
-	Urgente  bool       `json:"urgente"`
+	Leido    bool       `json:"leido"` // leída hoy en SUNAT
+	// LeidoEnDia leída dentro del día que le tocaba; LeidoAt cuándo la detectó una sincronización (nil si no se sabe).
+	LeidoEnDia bool       `json:"leido_en_dia"`
+	LeidoAt    *time.Time `json:"leido_at,omitempty"`
+	Urgente    bool       `json:"urgente"`
 }
 
 type BuzonWeekDay struct {
+	// Leidas leídas dentro de su día; NoLeidas las demás (sin leer, o leídas después de su día).
 	Leidas   int             `json:"leidas"`
 	NoLeidas int             `json:"no_leidas"`
+	Estado   string          `json:"estado"` // BuzonCorte*
 	Items    []BuzonWeekItem `json:"items"`
 }
 
@@ -164,29 +204,20 @@ type BuzonWeekRow struct {
 	Synced     bool       `json:"synced"`
 	SyncError  string     `json:"sync_error,omitempty"`
 	LastSyncAt *time.Time `json:"last_sync_at,omitempty"`
-	// Days lunes a sábado (lo publicado el domingo se suma al sábado).
-	Days [6]BuzonWeekDay `json:"days"`
+	// Days lunes a sábado: lo publicado el domingo o después de las 18:00 cuenta para el siguiente día de trabajo.
+	Days [buzonWeekDays]BuzonWeekDay `json:"days"`
 	// Anteriores sin leer publicadas desde el inicio del control y antes de esta semana.
 	Anteriores BuzonWeekDay `json:"anteriores"`
 	Antiguas   int          `json:"antiguas"` // sin leer anteriores al inicio del control (no cuentan)
-	// Cuts estado de SUNAT en cada corte, en el mismo orden que Meta.Cuts.
-	Cuts []string `json:"cuts"`
-}
-
-type BuzonWeekCutInfo struct {
-	Date     string    `json:"date"`
-	Deadline time.Time `json:"deadline"`
-	// PeriodYM y SlotIndex: la casilla de la tabla de Buzón SOL a la que corresponde este corte.
-	PeriodYM  string `json:"period_ym"`
-	SlotIndex int    `json:"slot_index"`
+	// Estado el de hoy (semana en curso) o el resumen de la semana (semana pasada): BuzonCorte*.
+	Estado string `json:"estado"`
 }
 
 type BuzonWeekMeta struct {
-	WeekStart    string             `json:"week_start"`
-	Days         []string           `json:"days"`
-	Cuts         []BuzonWeekCutInfo `json:"cuts"`
-	FromCalendar bool               `json:"from_calendar"`
-	ControlDesde string             `json:"control_desde"`
+	WeekStart    string   `json:"week_start"`
+	Days         []string `json:"days"`
+	ControlDesde string   `json:"control_desde"`
+	CierreHora   string   `json:"cierre_hora"` // «18:00»
 }
 
 type BuzonWeekResult struct {
@@ -201,14 +232,18 @@ type BuzonWeekParams struct {
 	AllowedCompanyIDs []uint
 }
 
-func (d *BuzonWeekDay) add(m models.SunatBuzonMessage) {
-	if m.Leido {
+func (d *BuzonWeekDay) add(m models.SunatBuzonMessage, due time.Time) {
+	inDay := buzonNotif{read: m.Leido, readAt: m.LeidoDetectadoAt}.readInDay(due)
+	if inDay {
 		d.Leidas++
 	} else {
 		d.NoLeidas++
 	}
 	if len(d.Items) < buzonWeekItemsMax {
-		d.Items = append(d.Items, BuzonWeekItem{Asunto: m.Asunto, Fecha: m.FecPublica, Etiqueta: BuzonEtiquetas[m.CodEtiqueta], Leido: m.Leido, Urgente: m.Urgente})
+		d.Items = append(d.Items, BuzonWeekItem{
+			Asunto: m.Asunto, Fecha: m.FecPublica, Etiqueta: BuzonEtiquetas[m.CodEtiqueta],
+			Leido: m.Leido, LeidoEnDia: inDay, LeidoAt: m.LeidoDetectadoAt, Urgente: m.Urgente,
+		})
 	}
 }
 
@@ -225,18 +260,14 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 		return nil, err
 	}
 	desde := BuzonControlDesde()
-	cuts, fromCalendar := buzonWeekCuts(weekStart)
-	prevCuts, _ := buzonWeekCuts(weekStart.AddDate(0, 0, -7))
-	lastPrevCut := prevCuts[len(prevCuts)-1]
+	dates := buzonWeekDates(weekStart)
 
 	res := &BuzonWeekResult{Data: []BuzonWeekRow{}, Meta: BuzonWeekMeta{
-		WeekStart: formatWeekStart(weekStart), FromCalendar: fromCalendar, ControlDesde: desde.Format("2006-01-02"),
+		WeekStart: formatWeekStart(weekStart), ControlDesde: desde.Format("2006-01-02"),
+		CierreHora: time.Time{}.Add(buzonCierre).Format("15:04"),
 	}}
-	for i := 0; i < 6; i++ {
-		res.Meta.Days = append(res.Meta.Days, formatWeekStart(weekStart.AddDate(0, 0, i)))
-	}
-	for _, c := range cuts {
-		res.Meta.Cuts = append(res.Meta.Cuts, BuzonWeekCutInfo{Date: formatWeekStart(c.date), Deadline: c.deadline, PeriodYM: c.periodYM, SlotIndex: c.slotIndex})
+	for _, d := range dates {
+		res.Meta.Days = append(res.Meta.Days, formatWeekStart(d))
 	}
 
 	ids := p.CompanyIDs
@@ -266,8 +297,7 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 		return nil, err
 	}
 
-	exempt := buzonWeekExempt(ids, cuts)
-	nextWeek := weekStart.AddDate(0, 0, 7)
+	exempt := buzonExempt(ids, dates[:])
 	for _, id := range ids {
 		row := BuzonWeekRow{CompanyID: id}
 		row.Synced, row.SyncError, row.LastSyncAt = data.sync(id)
@@ -277,60 +307,49 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 				continue
 			}
 			pub := m.FecPublica.In(time.Local)
-			switch {
-			case !pub.Before(weekStart) && pub.Before(nextWeek):
-				day := int(pub.Sub(weekStart).Hours() / 24)
-				if day > 5 {
-					day = 5
-				}
-				row.Days[day].add(m)
-			case pub.Before(weekStart) && !m.Leido && !pub.Before(desde):
-				row.Anteriores.add(m)
+			due := buzonDueDay(pub)
+			switch i := buzonDayIndex(weekStart, due); {
+			case i >= 0 && due.Weekday() != time.Sunday:
+				row.Days[i].add(m, due)
+			case due.Before(weekStart) && !m.Leido && !pub.Before(desde):
+				row.Anteriores.add(m, due)
 			case pub.Before(desde) && !m.Leido:
 				row.Antiguas++
 			}
 		}
 
 		counted := data.counted(id, desde)
-		for _, cut := range cuts {
-			if exempt[cut.periodYM][id] || cut.date.Before(desde) {
-				row.Cuts = append(row.Cuts, BuzonCorteNoAplica)
-				continue
+		var states [buzonWeekDays]string
+		for i, day := range dates {
+			state := BuzonCorteNoAplica
+			if !exempt[day.Format("2006-01")][id] && !day.Before(desde) {
+				state = evaluateBuzonDay(now, day, counted, row.Synced, row.LastSyncAt)
 			}
-			row.Cuts = append(row.Cuts, evaluateBuzonCut(now, cut, previousCut(cuts, cut, lastPrevCut), counted, row.Synced, row.LastSyncAt))
+			row.Days[i].Estado, states[i] = state, state
 		}
+		row.Estado = buzonWeekEstado(states, weekStart, now)
 		res.Data = append(res.Data, row)
 	}
 	return res, nil
 }
 
-// buzonWeekExempt empresas suspendidas o marcadas «no corresponde», por periodo de los cortes.
-func buzonWeekExempt(ids []uint, cuts []buzonCut) map[string]map[uint]bool {
+// buzonExempt empresas suspendidas o marcadas «no corresponde», por periodo de los días dados.
+func buzonExempt(ids []uint, days []time.Time) map[string]map[uint]bool {
 	exempt := map[string]map[uint]bool{}
-	for _, cut := range cuts {
-		if _, done := exempt[cut.periodYM]; done {
+	for _, day := range days {
+		period := day.Format("2006-01")
+		if _, done := exempt[period]; done {
 			continue
 		}
-		exempt[cut.periodYM] = notApplicableCompanies(cut.periodYM, models.SupervisorDeclSunatInbox, ids)
+		exempt[period] = notApplicableCompanies(period, models.SupervisorDeclSunatInbox, ids)
 		var suspended []uint
 		_ = database.DB.Model(&models.SupervisorMonthlyControl{}).
-			Where("company_id IN ? AND period_ym = ? AND suspendida = ?", ids, cut.periodYM, true).Pluck("company_id", &suspended).Error
+			Where("company_id IN ? AND period_ym = ? AND suspendida = ?", ids, period, true).Pluck("company_id", &suspended).Error
 		for _, id := range suspended {
-			exempt[cut.periodYM][id] = true
+			exempt[period][id] = true
 		}
 	}
 	return exempt
-}
-
-// previousCut el corte anterior a `cut`: otro de la misma semana o el último de la semana pasada.
-func previousCut(cuts []buzonCut, cut, lastOfPreviousWeek buzonCut) buzonCut {
-	prev := lastOfPreviousWeek
-	for _, c := range cuts {
-		if c.date.Before(cut.date) {
-			prev = c
-		}
-	}
-	return prev
 }
 
 // buzonData notificaciones y estado de sincronización de un grupo de empresas.
@@ -378,7 +397,7 @@ func (d buzonData) sync(id uint) (synced bool, reason string, lastSuccess *time.
 	return true, "", st.LastSuccessAt
 }
 
-// counted las notificaciones que cuentan para los cortes (publicadas desde el inicio del control).
+// counted las notificaciones que cuentan para los días de control (publicadas desde el inicio del control).
 func (d buzonData) counted(id uint, desde time.Time) []buzonNotif {
 	var out []buzonNotif
 	for _, m := range d.msgs[id] {
@@ -397,112 +416,83 @@ func (d buzonData) counted(id uint, desde time.Time) []buzonNotif {
 // SunatInboxStatusNoAplica lado SUNAT sin nada que atender: no cuenta en el resumen.
 const SunatInboxStatusNoAplica = "no_aplica"
 
-// buzonAutoWeek semanas en las que SUNAT ya no se captura: lo dicen las notificaciones.
+// buzonAutoWeek semanas en las que SUNAT ya no se captura: lo dicen las notificaciones, día por día.
 func buzonAutoWeek(weekStart time.Time) bool {
 	return !businessWeekEnd(weekStart).Before(BuzonControlDesde())
 }
 
-type buzonSunat struct {
-	status   string // BuzonCorte*
-	deadline time.Time
+// buzonTimeliness el veredicto de cumplimiento que equivale al estado de un día. Solo hay «tarea» los días con notificaciones.
+func buzonTimeliness(status string) string {
+	switch status {
+	case BuzonCorteCumplido:
+		return TimelinessOnTime
+	case BuzonCorteVencido:
+		return TimelinessMissing
+	case BuzonCorteSinNovedades, BuzonCorteNoAplica, BuzonCorteProgramado, "":
+		return TimelinessExempt
+	}
+	// Por leer, sin verificar o sin poder sincronizar: todavía no está hecho.
+	return TimelinessPending
 }
 
-// buzonSunatByWeek estado de SUNAT según el buzón: semana (lunes) → empresa → número de carga. Solo trae las semanas
-// que ya se miden con notificaciones; las que no están siguen con captura.
-func buzonSunatByWeek(periodYM string, ids []uint, weekStarts []time.Time, now time.Time) map[string]map[uint]map[int]buzonSunat {
-	out := map[string]map[uint]map[int]buzonSunat{}
-	var auto []time.Time
-	for _, ws := range weekStarts {
-		if buzonAutoWeek(ws) {
-			auto = append(auto, ws)
-			out[formatWeekStart(ws)] = map[uint]map[int]buzonSunat{}
-		}
-	}
-	if len(auto) == 0 || len(ids) == 0 {
+// verdictNone no hay unidad que contar (SUNAT de una semana medida por días: cada día se cuenta aparte).
+const verdictNone = ""
+
+// buzonDayVerdicts el veredicto de cada día de control del mes de cada empresa (solo los días que son tarea). Las empresas
+// exentas (suspendidas o «no corresponde») no tienen.
+func buzonDayVerdicts(periodYM string, ids []uint, exempt map[uint]bool, now time.Time) map[uint][]string {
+	out := map[uint][]string{}
+	days := buzonPeriodDays(periodYM)
+	if len(days) == 0 || len(ids) == 0 {
 		return out
 	}
 	desde := BuzonControlDesde()
 	data, err := loadBuzonData(ids, desde)
 	if err != nil {
-		log.Printf("[sunat_inbox] no se pudieron leer las notificaciones: %v", err)
 		return out
 	}
-	for _, ws := range auto {
-		cuts, fromCalendar := buzonWeekCuts(ws)
-		prevCuts, _ := buzonWeekCuts(ws.AddDate(0, 0, -7))
-		exempt := buzonWeekExempt(ids, cuts)
-		week := out[formatWeekStart(ws)]
-		for _, id := range ids {
-			synced, _, lastSuccess := data.sync(id)
-			counted := data.counted(id, desde)
-			slots := map[int]buzonSunat{}
-			for _, cut := range cuts {
-				// En una semana que cruza dos meses, cada periodo mira solo sus fechas del calendario.
-				if fromCalendar && cut.periodYM != periodYM {
-					continue
-				}
-				state := buzonSunat{status: BuzonCorteNoAplica, deadline: cut.deadline}
-				if !exempt[cut.periodYM][id] && !cut.date.Before(desde) {
-					state.status = evaluateBuzonCut(now, cut, previousCut(cuts, cut, prevCuts[len(prevCuts)-1]), counted, synced, lastSuccess)
-				}
-				slots[cut.slotIndex] = state
+	for _, id := range ids {
+		if exempt[id] {
+			continue
+		}
+		synced, _, lastSuccess := data.sync(id)
+		if !synced {
+			// No se puede saber qué publicó SUNAT: queda UNA tarea pendiente (no una por día) hasta que se corrija la clave.
+			out[id] = []string{TimelinessPending}
+			continue
+		}
+		counted := data.counted(id, desde)
+		for _, day := range days {
+			if v := buzonTimeliness(evaluateBuzonDay(now, day, counted, synced, lastSuccess)); v != TimelinessExempt {
+				out[id] = append(out[id], v)
 			}
-			week[id] = slots
 		}
 	}
 	return out
 }
 
-// buzonTimeliness el veredicto de cumplimiento que equivale a cada estado del buzón.
-func buzonTimeliness(status string) string {
-	switch status {
-	case BuzonCorteCumplido:
-		return TimelinessOnTime
-	case BuzonCorteFueraDeHora:
-		return TimelinessLate
-	case BuzonCorteVencido:
-		return TimelinessMissing
-	case BuzonCorteSinNovedades, BuzonCorteNoAplica, "":
-		return TimelinessExempt
+// buzonAutoSide el lado SUNAT de una casilla de una semana medida por días: no hay captura ni veredicto por casilla.
+func buzonAutoSide() SunatInboxMailboxSide {
+	return SunatInboxMailboxSide{
+		Status:     SunatInboxStatusNoAplica,
+		Buzon:      BuzonCorteNoAplica,
+		Timeliness: UploadTimelinessDTO{Timeliness: TimelinessExempt},
 	}
-	// Por venir, con plazo, sin verificar o sin poder sincronizar: todavía no está hecho.
-	return TimelinessPending
-}
-
-// side la casilla SUNAT tal como la muestra la tabla. Lo automático no lo verifica el supervisor.
-func (b buzonSunat) side() SunatInboxMailboxSide {
-	if b.status == "" {
-		b.status = BuzonCorteNoAplica
-	}
-	status := models.SupervisorMailboxStatusPendiente
-	switch b.status {
-	case BuzonCorteCumplido, BuzonCorteFueraDeHora:
-		status = models.SupervisorMailboxStatusVerificado
-	case BuzonCorteSinNovedades, BuzonCorteNoAplica:
-		status = SunatInboxStatusNoAplica
-	}
-	side := SunatInboxMailboxSide{Status: status, Buzon: b.status, Timeliness: UploadTimelinessDTO{Timeliness: buzonTimeliness(b.status)}}
-	if !b.deadline.IsZero() {
-		deadline := b.deadline
-		side.Timeliness.DueAt = &deadline
-	}
-	return side
 }
 
 // applyBuzonSunat reemplaza el lado SUNAT de las casillas de una semana que ya se mide con notificaciones.
-func applyBuzonSunat(slots []SunatInboxCaptureSlot, byWeek map[string]map[uint]map[int]buzonSunat, weekStart time.Time, companyID uint) {
-	week, auto := byWeek[formatWeekStart(weekStart)]
-	if !auto {
+func applyBuzonSunat(slots []SunatInboxCaptureSlot, weekStart time.Time) {
+	if !buzonAutoWeek(weekStart) {
 		return
 	}
 	for i := range slots {
-		slots[i].Sunat = week[companyID][slots[i].SlotIndex].side()
+		slots[i].Sunat = buzonAutoSide()
 	}
 }
 
 // withBuzonSunat lo mismo para la casilla que se devuelve tras subir, verificar u observar SUNAFIL.
-func withBuzonSunat(dto SunatInboxCaptureSlot, periodYM string, companyID uint, weekStart time.Time) SunatInboxCaptureSlot {
+func withBuzonSunat(dto SunatInboxCaptureSlot, weekStart time.Time) SunatInboxCaptureSlot {
 	slots := []SunatInboxCaptureSlot{dto}
-	applyBuzonSunat(slots, buzonSunatByWeek(periodYM, []uint{companyID}, []time.Time{weekStart}, time.Now()), weekStart, companyID)
+	applyBuzonSunat(slots, weekStart)
 	return slots[0]
 }

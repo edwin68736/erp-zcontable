@@ -60,7 +60,7 @@ type SunatInboxMailboxSide struct {
 	ObservedBy  string              `json:"observed_by,omitempty"`
 	ObservedAt  *time.Time          `json:"observed_at,omitempty"`
 	Timeliness  UploadTimelinessDTO `json:"timeliness"`
-	// Buzon solo en SUNAT, desde que se mide con las notificaciones: estado del corte (BuzonCorte*). No hay captura.
+	// Buzon solo en SUNAT, desde que se mide con las notificaciones (día por día): marca que no hay captura (BuzonCorte*).
 	Buzon string `json:"buzon,omitempty"`
 }
 
@@ -615,7 +615,7 @@ func (s *SupervisorService) EnsureSunatInbox(companyID uint, periodYM, weekStart
 	}
 	timelinessCtx := mailboxTimelinessCtxFor(periodYM, weekStart, slotsPerWeek)
 	dtoSlots := buildVirtualSlots(slotMap, slotsPerWeek, timelinessCtx)
-	applyBuzonSunat(dtoSlots, buzonSunatByWeek(periodYM, []uint{companyID}, []time.Time{weekStart}, time.Now()), weekStart, companyID)
+	applyBuzonSunat(dtoSlots, weekStart)
 
 	return &SunatInboxDetail{
 		PeriodYM:          periodYM,
@@ -764,7 +764,6 @@ func (s *SupervisorService) ListSunatInbox(p SunatInboxListParams) (*sunatInboxL
 	statusFilter := strings.TrimSpace(p.Status)
 	noCorresponde := notApplicableCompanies(p.PeriodYM, models.SupervisorDeclSunatInbox, ids)
 	timelinessCtx := mailboxTimelinessCtxFor(p.PeriodYM, weekStart, slotsPerWeek)
-	buzonWeek := buzonSunatByWeek(p.PeriodYM, ids, []time.Time{weekStart}, time.Now())
 	filteredRows := make([]SunatInboxListRow, 0, len(allCompanies))
 	for _, co := range allCompanies {
 		dtoSlots := buildVirtualSlots(nil, slotsPerWeek, timelinessCtx)
@@ -775,7 +774,7 @@ func (s *SupervisorService) ListSunatInbox(p SunatInboxListParams) (*sunatInboxL
 			declID = &did
 			dtoSlots = buildVirtualSlots(slotsByControl[cr.ControlID], slotsPerWeek, timelinessCtx)
 		}
-		applyBuzonSunat(dtoSlots, buzonWeek, weekStart, co.ID)
+		applyBuzonSunat(dtoSlots, weekStart)
 		summary := summarizeCaptureSlots(dtoSlots)
 		if statusFilter == models.SupervisorDetraccionNoCorresponde {
 			if !noCorresponde[co.ID] {
@@ -982,7 +981,6 @@ func (s *SupervisorService) buildSunatInboxExportRows(p SunatInboxListParams, we
 	statusFilter := strings.TrimSpace(p.Status)
 	noCorresponde := notApplicableCompanies(p.PeriodYM, models.SupervisorDeclSunatInbox, ids)
 
-	buzonWeeks := buzonSunatByWeek(p.PeriodYM, ids, weekStarts, time.Now())
 	rows := make([]SunatInboxExportRow, 0, len(allCompanies))
 	for _, co := range allCompanies {
 		cr, hasCtrl := ctrlByCompany[co.ID]
@@ -999,7 +997,7 @@ func (s *SupervisorService) buildSunatInboxExportRows(p SunatInboxListParams, we
 				dbSlots = slotsByControlAndWeek[cr.ControlID][w.WeekStart]
 			}
 			dtoSlots := buildSunatInboxSlots(dbSlots, slotsPerWeek, ctx)
-			applyBuzonSunat(dtoSlots, buzonWeeks, ws, co.ID)
+			applyBuzonSunat(dtoSlots, ws)
 			weeksOut[w.WeekStart] = dtoSlots
 			// Una empresa matchea el filtro de estado si lo cumple en AL MENOS una de las semanas
 			// incluidas (igual que el filtro del listado semanal, pero extendido al conjunto de
@@ -1260,7 +1258,7 @@ func (s *SupervisorService) UploadMailboxCapture(
 	}
 	timelinessCtx := mailboxTimelinessCtxFor(periodYM, weekStartParsed, detail.CapturesPerWeek)
 	dto := enrichSunatInboxCaptureSlotTimeliness(captureSlotDTO(&slot, slot.SlotIndex), timelinessCtx)
-	dto = withBuzonSunat(dto, periodYM, companyID, weekStartParsed)
+	dto = withBuzonSunat(dto, weekStartParsed)
 	return &dto, nil
 }
 
@@ -1309,7 +1307,7 @@ func (s *SupervisorService) VerifyMailboxCapture(slotID uint, mailboxType string
 	}
 	timelinessCtx := mailboxTimelinessCtxFromSlot(slot, mailboxCapturesPerWeekFromConfig())
 	dto := enrichSunatInboxCaptureSlotTimeliness(captureSlotDTO(slot, slot.SlotIndex), timelinessCtx)
-	dto = withBuzonSunat(dto, timelinessCtx.periodYM, slot.MonthlyControl.CompanyID, slot.WeekStart)
+	dto = withBuzonSunat(dto, slot.WeekStart)
 	return &dto, nil
 }
 
@@ -1384,7 +1382,7 @@ func (s *SupervisorService) ObserveMailboxCapture(slotID uint, mailboxType, obse
 	}
 	timelinessCtx := mailboxTimelinessCtxFromSlot(slot, mailboxCapturesPerWeekFromConfig())
 	dto := enrichSunatInboxCaptureSlotTimeliness(captureSlotDTO(slot, slot.SlotIndex), timelinessCtx)
-	dto = withBuzonSunat(dto, timelinessCtx.periodYM, slot.MonthlyControl.CompanyID, slot.WeekStart)
+	dto = withBuzonSunat(dto, slot.WeekStart)
 	return &dto, nil
 }
 

@@ -1,46 +1,21 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import type { SunatInboxCaptureSlot } from '../../services/sunatInbox';
-import type { BuzonCutStatus, BuzonWeekDay } from '../../services/sunatInboxNotifications';
+import type { BuzonCutStatus, BuzonWeekDay, BuzonWeekItem } from '../../services/sunatInboxNotifications';
 import { formatDateTime } from '../../utils/format';
 import { BUZON_CUT } from './buzonCut';
-import { formatTimelinessDateCompact } from './timelinessConfig';
 
-/** SUNAT en una carga: ya no se sube captura, lo dicen las notificaciones leídas. */
-export function BuzonCutNote({ status, deadline }: { status: BuzonCutStatus; deadline?: string }) {
-  const cut = status === 'no_aplica' ? null : BUZON_CUT[status];
+/** Estado de SUNAT de la empresa: el de hoy en la semana en curso, o el resumen de la semana si ya pasó. */
+export function BuzonEstado({ status, caption }: { status: BuzonCutStatus; caption: string }) {
+  if (status === 'no_aplica') return <span className="text-slate-300">—</span>;
+  const cut = BUZON_CUT[status];
   return (
-    <p className="m-0 flex flex-wrap items-center gap-1.5 rounded-md bg-slate-50 px-2.5 py-1.5 text-2xs text-slate-600" title={cut?.help}>
-      <span className="text-xs font-semibold text-slate-800">SUNAT</span>
-      {cut ? <span className={`rounded-full px-2 py-0.5 font-semibold ${cut.cls}`}>{cut.label}</span> : <span className="text-slate-400">sin control en esta fecha</span>}
-      {cut && deadline ? <span className="tabular-nums text-slate-500">hasta {formatTimelinessDateCompact(deadline)}</span> : null}
-    </p>
+    <span className="inline-flex flex-col items-start gap-0.5" title={cut.help}>
+      <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${cut.cls}`}>{cut.label}</span>
+      <span className="text-2xs text-slate-400">{caption}</span>
+    </span>
   );
 }
-
-/** Estado de SUNAT de cada corte de la semana (su propia columna en la tabla). */
-export function BuzonSlotStates({ slots }: { slots: SunatInboxCaptureSlot[] }) {
-  const cuts = slots.flatMap(({ slot_index, sunat }) =>
-    sunat.buzon && sunat.buzon !== 'no_aplica' ? [{ key: slot_index, cut: BUZON_CUT[sunat.buzon], due: sunat.timeliness?.due_at }] : [],
-  );
-  if (cuts.length === 0) return <span className="text-slate-300">—</span>;
-  return (
-    <ul className="m-0 list-none space-y-1 p-0">
-      {cuts.map(({ key, cut, due }) => (
-        <li key={key} className="flex items-center gap-1.5 whitespace-nowrap" title={due ? `${cut.help} Plazo: ${formatDateTime(due)}` : cut.help}>
-          <span className="w-11 text-2xs tabular-nums text-slate-500">{due ? dayLabel(due) : ''}</span>
-          <span className={`rounded-full px-2 py-0.5 text-2xs font-semibold ${cut.cls}`}>{cut.label}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const dayLabel = (iso: string) => {
-  const d = new Date(iso);
-  return `${['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][d.getDay()]} ${String(d.getDate()).padStart(2, '0')}`;
-};
 
 /** Pendientes de leer (rojo) y leídas (verde) de un día; al pulsar se ven los asuntos. */
 export function BuzonDayCell({ day, onOpen }: { day: BuzonWeekDay; onOpen: () => void }) {
@@ -49,17 +24,24 @@ export function BuzonDayCell({ day, onOpen }: { day: BuzonWeekDay; onOpen: () =>
     <button
       type="button"
       onClick={onOpen}
-      title={`${day.no_leidas} sin leer · ${day.leidas} leídas`}
+      title={`${day.no_leidas} sin leer en su día · ${day.leidas} leídas en su día`}
       className="inline-flex flex-col items-center gap-0.5 rounded-md p-0.5 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
     >
       {day.no_leidas > 0 ? (
-        <span className="whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-2xs font-semibold text-white tabular-nums">{day.no_leidas} pend.</span>
+      <span className="whitespace-nowrap rounded-full bg-red-600 px-2 py-0.5 text-2xs font-semibold text-white tabular-nums">{day.no_leidas} pend.</span>
       ) : null}
       {day.leidas > 0 ? (
         <span className="whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-2xs font-semibold text-emerald-800 tabular-nums">{day.leidas} leíd.</span>
       ) : null}
     </button>
   );
+}
+
+/** Lo que se sabe de la lectura: dentro de su día, después (no cuenta) o todavía sin leer. */
+function leidaTexto(item: BuzonWeekItem): string {
+  if (item.leido_en_dia) return 'Leída en su día';
+  if (!item.leido) return 'Sin leer';
+  return item.leido_at ? `Sin leer en su día · se leyó el ${formatDateTime(item.leido_at)}` : 'Sin leer en su día · se leyó después';
 }
 
 export type BuzonModalData = { companyId: number; company: string; title: string; day: BuzonWeekDay };
@@ -87,11 +69,11 @@ export function BuzonNotificationsModal({ modal, onClose }: { modal: BuzonModalD
         <ul className="divide-y divide-slate-100 overflow-auto">
           {(modal.day.items ?? []).map((item, i) => (
             <li key={i} className="flex items-start gap-3 px-4 py-3">
-              <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${item.leido ? 'bg-emerald-500' : 'bg-red-600'}`} aria-hidden />
+              <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${item.leido_en_dia ? 'bg-emerald-500' : 'bg-red-600'}`} aria-hidden />
               <div className="min-w-0">
-                <p className={`text-sm ${item.leido ? 'text-slate-600' : 'font-semibold text-slate-800'}`}>{item.asunto || '(sin asunto)'}</p>
+                <p className={`text-sm ${item.leido_en_dia ? 'text-slate-600' : 'font-semibold text-slate-800'}`}>{item.asunto || '(sin asunto)'}</p>
                 <p className="text-xs text-slate-400">
-                  {item.leido ? 'Leída' : 'Sin leer'}
+                  {leidaTexto(item)}
                   {item.fecha ? ` · ${formatDateTime(item.fecha)}` : ''}
                   {item.etiqueta ? ` · ${item.etiqueta}` : ''}
                   {item.urgente ? ' · Urgente' : ''}

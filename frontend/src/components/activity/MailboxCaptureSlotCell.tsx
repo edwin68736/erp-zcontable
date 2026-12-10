@@ -4,7 +4,6 @@ import { extractApiErrorMessage } from '../../utils/apiError';
 import { downloadRemoteFile } from '../../utils/downloadFile';
 import FilePreviewModal from '../FilePreviewModal';
 import ClipboardPasteUploadModal from './ClipboardPasteUploadModal';
-import { BuzonCutNote } from './BuzonNotifications';
 import {
   mailboxStatusBadgeClass,
   mailboxSideStatusLabel,
@@ -411,9 +410,7 @@ type MailboxCaptureSlotCellProps = {
   canVerify: boolean;
   uploadKey: string;
   layout?: LayoutMode;
-  /** false cuando el estado de SUNAT ya tiene su propia columna. */
-  showBuzonNote?: boolean;
-  onUpload: (slotIndex: number, mailboxType: MailboxType, file: File) => Promise<void>;
+onUpload: (slotIndex: number, mailboxType: MailboxType, file: File) => Promise<void>;
   onVerify: (slotId: number, mailboxType: MailboxType) => Promise<void>;
   /** Si se pasa (y el usuario puede verificar), la celda ofrece "Observar" en las capturas cargadas. */
   onObserve?: (slotId: number, mailboxType: MailboxType, observation: string) => Promise<void>;
@@ -425,8 +422,7 @@ export function MailboxCaptureSlotCell({
   canVerify,
   uploadKey,
   layout = 'compact',
-  showBuzonNote = true,
-  onUpload,
+onUpload,
   onVerify,
   onObserve,
 }: MailboxCaptureSlotCellProps) {
@@ -529,11 +525,7 @@ export function MailboxCaptureSlotCell({
       >
         {downloadError ? <p className="col-span-2 text-xs text-red-600">{downloadError}</p> : null}
         {actionError ? <p className="col-span-2 text-xs text-red-600">{actionError}</p> : null}
-        {!slot.sunat.buzon ? (
-          <MailboxSideCell {...sideProps('sunat', slot.sunat)} />
-        ) : showBuzonNote ? (
-          <BuzonCutNote status={slot.sunat.buzon} deadline={slot.sunat.timeliness?.due_at} />
-        ) : null}
+        {!slot.sunat.buzon ? <MailboxSideCell {...sideProps('sunat', slot.sunat)} /> : null}
         <MailboxSideCell {...sideProps('sunafil', slot.sunafil)} />
       </div>
       <ObserveMailboxModal

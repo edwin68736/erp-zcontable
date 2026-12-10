@@ -12,11 +12,9 @@ import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction
 import NotApplicableAction from '../../components/activity/NotApplicableAction';
 import LockedRowAction from '../../components/activity/LockedRowAction';
 import NotApplicableCarryOver from '../../components/activity/NotApplicableCarryOver';
-import { BuzonDayCell, BuzonNotificationsModal, BuzonSlotStates, type BuzonModalData } from '../../components/activity/BuzonNotifications';
+import { BuzonDayCell, BuzonEstado, BuzonNotificationsModal, type BuzonModalData } from '../../components/activity/BuzonNotifications';
 import { useBuzonWeek } from '../../components/activity/useBuzonWeek';
-import SunatAccessModal from '../../components/finance/SunatAccessModal';
 import LongTaskPanel from '../../components/LongTaskPanel';
-import { companyAccessCredentialsService, type CompanyAccessCredentialRow } from '../../services/companyAccessCredentials';
 import { sunatBuzonService } from '../../services/sunatBuzon';
 import { emitBuzonUpdated } from '../../utils/buzonUnread';
 import { formatDateTime } from '../../utils/format';
@@ -131,8 +129,7 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
   const [headRow1Ref, headRow1H] = useElementHeight<HTMLTableCellElement>();
   const [soloSinLeer, setSoloSinLeer] = useState(false);
   const [buzonModal, setBuzonModal] = useState<BuzonModalData | null>(null);
-  const [sunatRow, setSunatRow] = useState<CompanyAccessCredentialRow | null>(null);
-  const [syncingId, setSyncingId] = useState(0);
+const [syncingId, setSyncingId] = useState(0);
   const syncTask = useTask(taskKey('buzon', syncingId));
 
   // Las notificaciones sincronizadas se ven en esta misma tabla (vista semanal) si puede usar las claves SOL.
@@ -256,15 +253,7 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
     return `${path}?period_ym=${encodeURIComponent(periodYm)}&week_start=${encodeURIComponent(weekStart)}`;
   };
 
-  const openSunat = async (companyId: number) => {
-    try {
-      setSunatRow(await companyAccessCredentialsService.get(companyId));
-    } catch (err) {
-      notify.error('No se pudo abrir SUNAT', extractApiErrorMessage(err, 'No se pudo leer la clave SOL de la empresa.'));
-    }
-  };
-
-  /** Entra a SOL y actualiza lo leído de una empresa (cierra la sesión que la persona tenga abierta en SUNAT). */
+/** Entra a SOL y actualiza lo leído de una empresa (cierra la sesión que la persona tenga abierta en SUNAT). */
   const syncBuzon = async (companyId: number, companyName: string) => {
     setSyncingId(companyId);
     const task = startTask({
@@ -603,9 +592,9 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                 leídas
               </span>
               <span>
-                cuentan desde el {shortDay(buzon.week.meta.control_desde)}/{buzon.week.meta.control_desde.slice(0, 4)}
+                control diario lun–sáb, el día cierra a las {buzon.week.meta.cierre_hora} · leída después de su día cuenta como no leída · desde el{' '}
+                {shortDay(buzon.week.meta.control_desde)}/{buzon.week.meta.control_desde.slice(0, 4)}
               </span>
-              {!buzon.week.meta.from_calendar ? <span>sin fechas en el calendario: cortes miércoles y sábado 10:30</span> : null}
             </span>
           ) : null}
         </div>
@@ -637,9 +626,6 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                         ? dates.map((d, i) => (
                             <th key={d} className={`${TH_DAY} ${d === today ? 'bg-primary-100 text-primary-800' : ''}`}>
                               {DAY_NAMES[i]}
-                              {buzon.week?.meta.cuts?.some((c) => c.date === d) ? (
-                                <i className="fas fa-flag ml-1 text-amber-500" title="Día de corte" aria-label="día de corte" />
-                              ) : null}
                               <span className="block font-normal">{shortDay(d)}</span>
                             </th>
                           ))
@@ -649,7 +635,11 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                           Anteriores
                         </th>
                       ) : null}
-                      {sunatState ? <th className={TH}>Estado</th> : null}
+                      {sunatState ? (
+                        <th className={TH} title="El de hoy en la semana en curso; en una semana pasada, el resumen de sus días.">
+                          Estado
+                        </th>
+                      ) : null}
                       {showBuzon ? <th className={TH}>Buzón</th> : null}
                     </tr>
                   ) : null}
@@ -776,21 +766,20 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                         )}
                         {sunatState ? (
                           <td className={TD}>
-                            <BuzonSlotStates slots={row.slots} />
+                            {notif ? <BuzonEstado status={notif.estado} caption={dates.includes(today) ? 'hoy' : 'semana'} /> : <span className="text-slate-300">…</span>}
                           </td>
                         ) : null}
                         {showBuzon ? (
                           <td className={TD}>
                             <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => void openSunat(row.company_id)}
-                                  title="Ingresar a SUNAT para leer las notificaciones"
-                                  aria-label={`Ingresar a SUNAT: ${row.business_name}`}
-                                  className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 text-primary-700 hover:bg-primary-50"
+                                <Link
+                                  to={`/tools/notificaciones-sunat/${row.company_id}?tipo=2`}
+                                  title="Ver las notificaciones de SUNAT de la empresa (ahí se actualiza lo leído y se ingresa a SUNAT)"
+                                  aria-label={`Notificaciones de SUNAT: ${row.business_name}`}
+                                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-primary-700 hover:bg-primary-50"
                                 >
-                                  <i className="fas fa-external-link-alt text-xs" aria-hidden />
-                                </button>
+                                  <i className="fas fa-bell text-xs" aria-hidden />
+                                </Link>
                                 <button
                                   type="button"
                                   onClick={() => void syncBuzon(row.company_id, row.business_name)}
@@ -817,8 +806,7 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
                                 canUpload={canUpload && !row.suspendida && !row.no_corresponde}
                                 canVerify={canVerify && !row.suspendida && !row.no_corresponde}
                                 uploadKey={`${row.company_id}-${weekStart}`}
-                                showBuzonNote={false}
-                                onUpload={(slotIndex, mailboxType, file) =>
+onUpload={(slotIndex, mailboxType, file) =>
                                   handleUpload(row.company_id, slotIndex, mailboxType, file)
                                 }
                                 onVerify={(slotId, mailboxType) =>
@@ -1003,8 +991,7 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
 
       <NotApplicableCarryOver activity="sunat_inbox" periodYm={periodYm} onApplied={() => void load()} />
       {buzonModal ? <BuzonNotificationsModal modal={buzonModal} onClose={() => setBuzonModal(null)} /> : null}
-      {sunatRow ? <SunatAccessModal row={sunatRow} onClose={() => setSunatRow(null)} /> : null}
-    </div>
+</div>
   );
 };
 

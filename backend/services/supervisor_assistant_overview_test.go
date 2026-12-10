@@ -291,7 +291,7 @@ func TestAssistantOverview_BuzonOverdueIsOneRowPerCompany(t *testing.T) {
 		t.Fatalf("filas del Buzón = %d, want 1 por empresa (2)", len(d.Rows))
 	}
 	for _, r := range d.Rows {
-		if r.Digit != 1 || r.Bucket != AssistantBucketPendiente || r.Counts == nil || r.Counts.Pendiente != 4 || r.Counts.Dentro != 0 || r.Counts.Fuera != 0 || r.Hint != "4 capturas: 4 pendientes" {
+		if r.Digit != 1 || r.Bucket != AssistantBucketPendiente || r.Counts == nil || r.Counts.Pendiente != 4 || r.Counts.Dentro != 0 || r.Counts.Fuera != 0 || r.Hint != "4 controles: 4 pendientes" {
 			t.Fatalf("fila del Buzón: %+v", r)
 		}
 	}

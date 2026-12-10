@@ -274,7 +274,7 @@ func (s *SupervisorService) SupervisorIndicators(p SupervisorDashboardParams) (*
 // subidos fuera de plazo.
 func (s *SupervisorService) indicatorMailboxes(periodYM string, companies []models.Company) []IndicatorMailboxRow {
 	realSlots := sunatInboxRealSlotsForPeriod(periodYM)
-	if len(realSlots) == 0 || len(companies) == 0 {
+	if (len(realSlots) == 0 && len(buzonPeriodDays(periodYM)) == 0) || len(companies) == 0 {
 		return []IndicatorMailboxRow{}
 	}
 	assistantOf := map[uint]uint{}

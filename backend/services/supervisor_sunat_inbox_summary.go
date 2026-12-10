@@ -24,7 +24,7 @@ func (s *SupervisorService) SunatInboxDashboardSummary(p SupervisorDashboardPara
 	}
 
 	realSlots := sunatInboxRealSlotsForPeriod(p.PeriodYM)
-	if len(realSlots) == 0 {
+	if len(realSlots) == 0 && len(buzonPeriodDays(p.PeriodYM)) == 0 {
 		return ComplianceSummary{}, nil
 	}
 
@@ -66,8 +66,11 @@ func (s *SupervisorService) SunatInboxDashboardSummary(p SupervisorDashboardPara
 
 	var cs ComplianceSummary
 	sunatInboxEachVerdict(p.PeriodYM, companyIDs, realSlots, func(_ uint, sunat, sunafil string) {
-		cs.addTimeliness(sunat)
-		cs.addTimeliness(sunafil)
+		for _, v := range []string{sunat, sunafil} {
+			if v != verdictNone {
+				cs.addTimeliness(v)
+			}
+		}
 	})
 	cs.finalize()
 	return cs, nil
@@ -75,7 +78,8 @@ func (s *SupervisorService) SunatInboxDashboardSummary(p SupervisorDashboardPara
 
 // sunatInboxEachVerdict recorre cada slot real del período de cada empresa y entrega el veredicto de
 // puntualidad de SUNAT y de SUNAFIL (un slot sin subida cuenta como pendiente/vencido según su plazo). Desde que SUNAT se mide
-// con las notificaciones del buzón (buzonAutoWeek), su veredicto sale de ahí y no de capturas.
+// con las notificaciones del buzón (buzonAutoWeek) ya no hay captura: cada día de control con notificaciones es una unidad
+// (sunat, verdictNone) y las casillas de esas semanas solo aportan SUNAFIL (verdictNone, sunafil).
 // Lo usan el agregado de cumplimiento y los indicadores por asistente, para que cuenten exactamente lo mismo.
 func sunatInboxEachVerdict(periodYM string, companyIDs []uint, realSlots []sunatInboxRealSlot, visit func(companyID uint, sunat, sunafil string)) {
 	// Suspendida es global por control desde §5.9.7 — se lee para todas las empresas del alcance,
@@ -131,18 +135,16 @@ func sunatInboxEachVerdict(periodYM string, companyIDs []uint, realSlots []sunat
 	}
 
 	noCorresponde := notApplicableCompanies(periodYM, models.SupervisorDeclSunatInbox, companyIDs)
-	weekStarts := []time.Time{}
-	seenWeek := map[string]bool{}
-	for _, rs := range realSlots {
-		if key := formatWeekStart(rs.weekStart); !seenWeek[key] {
-			seenWeek[key] = true
-			weekStarts = append(weekStarts, rs.weekStart)
+	exemptCompany := make(map[uint]bool, len(companyIDs))
+	for _, cid := range companyIDs {
+		if ctrl, ok := ctrlByCompany[cid]; (ok && ctrl.Suspendida) || noCorresponde[cid] {
+			exemptCompany[cid] = true
 		}
 	}
-	buzonWeeks := buzonSunatByWeek(periodYM, companyIDs, weekStarts, time.Now())
+	dayVerdicts := buzonDayVerdicts(periodYM, companyIDs, exemptCompany, time.Now())
 	for _, cid := range companyIDs {
 		ctrl, hasCtrl := ctrlByCompany[cid]
-		exempt := (hasCtrl && ctrl.Suspendida) || noCorresponde[cid]
+		exempt := exemptCompany[cid]
 		for _, rs := range realSlots {
 			var dbSlot *models.SupervisorMailboxCaptureSlot
 			if hasCtrl {
@@ -158,13 +160,13 @@ func sunatInboxEachVerdict(periodYM string, companyIDs []uint, realSlots []sunat
 				rule = ruleByID[*rs.ruleID]
 			}
 			sunat := sunatInboxSlotTimeliness(rs.dueDate, rule, sunatUploaded, exempt)
-			if week, auto := buzonWeeks[formatWeekStart(rs.weekStart)]; auto {
-				sunat = buzonTimeliness(week[cid][rs.slotIndex].status)
-				if exempt {
-					sunat = TimelinessExempt
-				}
+			if buzonAutoWeek(rs.weekStart) {
+				sunat = verdictNone
 			}
 			visit(cid, sunat, sunatInboxSlotTimeliness(rs.dueDate, rule, sunafilUploaded, exempt))
+		}
+		for _, v := range dayVerdicts[cid] {
+			visit(cid, v, verdictNone)
 		}
 	}
 }

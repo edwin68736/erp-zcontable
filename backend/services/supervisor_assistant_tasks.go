@@ -581,13 +581,13 @@ func (s *SupervisorService) assistantBuildRows(periodYM string, companies []mode
 
 	if want(models.SupervisorDeclSunatInbox) {
 		bm := acc.mod(models.SupervisorDeclSunatInbox, "Buzón SOL", assistantOwnerAssistant)
-		if slots := sunatInboxRealSlotsForPeriod(periodYM); len(slots) > 0 {
+		if slots := sunatInboxRealSlotsForPeriod(periodYM); len(slots) > 0 || len(buzonPeriodDays(periodYM)) > 0 {
 			ids := make([]uint, 0, len(companies))
 			for _, c := range companies {
 				ids = append(ids, c.ID)
 			}
-			// Cada semana de cada empresa son dos tareas: leer las notificaciones de SUNAT y la captura de SUNAFIL. Las vencidas se cuentan por
-			// empresa para la lista de trabajo (una fila por empresa, no miles de filas).
+			// SUNAT: una tarea por cada día con notificaciones (leerlas ese día). SUNAFIL: una captura por carga de la semana. Las vencidas
+			// se cuentan por empresa para la lista de trabajo (una fila por empresa, no miles de filas).
 			overduePerCompany := map[uint]int64{}
 			rucOf := make(map[uint]string, len(companies))
 			for _, c := range companies {
@@ -601,6 +601,7 @@ func (s *SupervisorService) assistantBuildRows(periodYM string, companies []mode
 			sunatInboxEachVerdict(periodYM, ids, slots, func(companyID uint, sunat, sunafil string) {
 				for _, v := range []string{sunat, sunafil} {
 					switch v {
+					case verdictNone:
 					case TimelinessOnTime:
 						bmAdd(companyID, assistantTaskDone, true)
 					case TimelinessLate:
@@ -627,7 +628,7 @@ func (s *SupervisorService) assistantBuildRows(periodYM string, companies []mode
 					if n == 1 {
 						it.Detail = "1 control sin hacer"
 					}
-					it.Hint = "SUNAT: notificaciones sin leer · SUNAFIL: capturas sin subir"
+					it.Hint = "SUNAT: notificaciones sin leer en su día · SUNAFIL: capturas sin subir"
 					items = append(items, it)
 				}
 			}
@@ -704,7 +705,7 @@ func (s *SupervisorService) assistantBuildRows(periodYM string, companies []mode
 				if pend > 0 {
 					parts = append(parts, fmt.Sprintf("%d pendientes", pend))
 				}
-				row.Hint = fmt.Sprintf("%d capturas: %s", p.Completed+pend, strings.Join(parts, " · "))
+				row.Hint = fmt.Sprintf("%d controles: %s", p.Completed+pend, strings.Join(parts, " · "))
 				rows = append(rows, row)
 			}
 		}

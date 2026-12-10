@@ -5,15 +5,14 @@ import (
 	"time"
 )
 
-func TestBuzonCorte(t *testing.T) {
+func TestBuzonDia(t *testing.T) {
 	day := func(d, h, m int) time.Time { return time.Date(2026, 12, d, h, m, 0, 0, time.Local) }
 	at := func(d, h, m int) *time.Time { x := day(d, h, m); return &x }
-	// Corte del miércoles 9 a las 10:30; el anterior fue el sábado 5.
-	cut := buzonCut{date: day(9, 0, 0), deadline: day(9, 10, 30)}
-	prev := buzonCut{date: day(5, 0, 0), deadline: day(5, 10, 30)}
-	unread := func(d int) buzonNotif { return buzonNotif{published: day(d, 15, 0)} }
-	read := func(d int, when *time.Time) buzonNotif {
-		return buzonNotif{published: day(d, 15, 0), read: true, readAt: when}
+	// Miércoles 9: el día se cierra a las 18:00 y la sincronización de la madrugada del jueves aún lo cierra.
+	wed := day(9, 0, 0)
+	unread := func(d, h int) buzonNotif { return buzonNotif{published: day(d, h, 0)} }
+	read := func(d, h int, when *time.Time) buzonNotif {
+		return buzonNotif{published: day(d, h, 0), read: true, readAt: when}
 	}
 
 	for _, c := range []struct {
@@ -25,23 +24,59 @@ func TestBuzonCorte(t *testing.T) {
 		want   string
 	}{
 		{"empresa que no se puede sincronizar", day(9, 12, 0), nil, false, nil, BuzonCorteSinSync},
-		{"nada aún antes del corte", day(8, 9, 0), nil, true, at(8, 8, 0), BuzonCorteProgramado},
+		{"día por venir sin nada", day(8, 9, 0), nil, true, at(8, 8, 0), BuzonCorteProgramado},
 		{"nada que atender", day(9, 12, 0), nil, true, at(9, 8, 0), BuzonCorteSinNovedades},
-		{"nada, pero sin sincronizar desde el corte", day(9, 12, 0), nil, true, at(7, 8, 0), BuzonCorteSinVerificar},
-		{"la del mismo día del corte es del siguiente", day(9, 12, 0), []buzonNotif{unread(9)}, true, at(9, 11, 0), BuzonCorteSinNovedades},
-		{"sin leer y aún hay plazo", day(9, 9, 0), []buzonNotif{unread(7)}, true, at(9, 8, 0), BuzonCortePendiente},
-		{"leída antes del plazo", day(9, 12, 0), []buzonNotif{read(7, at(9, 10, 0))}, true, at(9, 10, 0), BuzonCorteCumplido},
-		{"leída, detectada después del plazo", day(9, 14, 0), []buzonNotif{read(7, at(9, 13, 0))}, true, at(9, 13, 0), BuzonCorteFueraDeHora},
-		{"plazo vencido y sigue sin leer", day(9, 14, 0), []buzonNotif{unread(7), read(7, at(8, 9, 0))}, true, at(9, 13, 0), BuzonCorteVencido},
-		{"plazo vencido sin sincronización posterior", day(9, 11, 0), []buzonNotif{unread(7)}, true, at(9, 8, 0), BuzonCorteSinVerificar},
-		{"lo leído antes del corte anterior no cuenta", day(9, 12, 0), []buzonNotif{read(3, at(4, 9, 0)), read(2, nil)}, true, at(9, 8, 0), BuzonCorteSinNovedades},
-		{"nueva ya leída, sin saber cuándo", day(9, 12, 0), []buzonNotif{read(7, nil)}, true, at(9, 8, 0), BuzonCorteCumplido},
-		{"publicada el día del corte anterior y leída", day(9, 12, 0), []buzonNotif{read(5, at(5, 9, 0))}, true, at(9, 8, 0), BuzonCorteCumplido},
-		{"lo sin leer de semanas pasadas sigue contando", day(9, 14, 0), []buzonNotif{unread(1)}, true, at(9, 13, 0), BuzonCorteVencido},
+		{"nada, pero sin sincronizar desde que empezó el día", day(9, 12, 0), nil, true, at(8, 17, 0), BuzonCorteSinVerificar},
+		{"hoy hay sin leer y el día sigue abierto", day(9, 12, 0), []buzonNotif{unread(9, 10)}, true, at(9, 11, 0), BuzonCortePendiente},
+		{"leída el mismo día", day(9, 12, 0), []buzonNotif{read(9, 10, at(9, 11, 0))}, true, at(9, 11, 0), BuzonCorteCumplido},
+		{"leída, sin saber cuándo", day(9, 12, 0), []buzonNotif{read(9, 10, nil)}, true, at(9, 11, 0), BuzonCorteCumplido},
+		{"leída de noche: la sincronización de la madrugada la detecta", day(10, 9, 0), []buzonNotif{read(9, 10, at(10, 1, 0))}, true, at(10, 8, 0), BuzonCorteCumplido},
+		{"leída al día siguiente NO vale", day(10, 12, 0), []buzonNotif{read(9, 10, at(10, 8, 30))}, true, at(10, 8, 30), BuzonCorteVencido},
+		{"sin leer al cerrar el día", day(9, 19, 0), []buzonNotif{unread(9, 10)}, true, at(9, 18, 30), BuzonCorteVencido},
+		{"cerró, pero no hubo sincronización después", day(9, 19, 0), []buzonNotif{unread(9, 10)}, true, at(9, 17, 0), BuzonCorteSinVerificar},
+		{"publicada después de las 18:00 es del día siguiente", day(9, 12, 0), []buzonNotif{unread(8, 19)}, true, at(9, 11, 0), BuzonCortePendiente},
+		{"lo de otro día no cuenta", day(9, 12, 0), []buzonNotif{unread(7, 10), unread(10, 9)}, true, at(9, 11, 0), BuzonCorteSinNovedades},
+		{"una sin leer y otra leída: no cumple", day(9, 19, 0), []buzonNotif{unread(9, 9), read(9, 10, at(9, 11, 0))}, true, at(9, 18, 30), BuzonCorteVencido},
 	} {
-		if got := evaluateBuzonCut(c.now, cut, prev, c.notifs, c.synced, c.last); got != c.want {
+		if got := evaluateBuzonDay(c.now, wed, c.notifs, c.synced, c.last); got != c.want {
 			t.Errorf("%s: %q, se esperaba %q", c.name, got, c.want)
 		}
+	}
+}
+
+// Lo publicado el domingo o después de las 18:00 se atiende el siguiente día de trabajo.
+func TestBuzonDiaDeLecturaYEstadoDeLaSemana(t *testing.T) {
+	day := func(d, h int) time.Time { return time.Date(2026, 12, d, h, 0, 0, 0, time.Local) }
+	for _, c := range []struct{ pub, want time.Time }{
+		{day(9, 10), day(9, 0)},  // miércoles de día
+		{day(9, 18), day(10, 0)}, // a las 18:00 en punto ya es del jueves
+		{day(12, 19), day(14, 0)}, // sábado de noche → domingo → lunes
+		{day(13, 11), day(14, 0)}, // domingo → lunes
+	} {
+		if got := buzonDueDay(c.pub); !got.Equal(c.want) {
+			t.Errorf("publicada %v: le toca %v, se esperaba %v", c.pub, got, c.want)
+		}
+	}
+
+	week := day(7, 0)
+	days := [buzonWeekDays]string{BuzonCorteVencido, BuzonCorteCumplido, BuzonCortePendiente, BuzonCorteProgramado, BuzonCorteProgramado, BuzonCorteProgramado}
+	for _, c := range []struct {
+		name string
+		now  time.Time
+		want string
+	}{
+		{"semana en curso: el estado de hoy", day(9, 11), BuzonCortePendiente},
+		{"semana en curso: el lunes", day(7, 9), BuzonCorteVencido},
+		{"domingo: sigue el sábado", day(13, 10), BuzonCorteProgramado},
+		{"semana pasada: resumen", day(15, 9), BuzonCorteVencido},
+		{"semana futura", day(4, 9), BuzonCorteProgramado},
+	} {
+		if got := buzonWeekEstado(days, week, c.now); got != c.want {
+			t.Errorf("%s: %q, se esperaba %q", c.name, got, c.want)
+		}
+	}
+	if got := buzonWeekEstado([buzonWeekDays]string{BuzonCorteCumplido, BuzonCorteSinNovedades}, week, day(16, 9)); got != BuzonCorteCumplido {
+		t.Errorf("semana cumplida: %q", got)
 	}
 }
 

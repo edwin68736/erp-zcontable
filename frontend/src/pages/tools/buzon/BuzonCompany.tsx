@@ -60,7 +60,8 @@ const BuzonCompany = () => {
   // El aviso flotante y la lista de empresas abren esta pantalla ya filtrada: ?tipo=2&no_leidas=1.
   const [params] = useSearchParams();
   const [filters, setFilters] = useState<BuzonFilters>(() => ({
-    tipo: params.get('tipo') === '2' ? 2 : params.get('tipo') === '1' ? 1 : 0,
+    // Por defecto las notificaciones (lo que se trabaja); los mensajes de SUNAT son solo informativos.
+    tipo: params.get('tipo') === '1' ? 1 : params.get('tipo') === '0' ? 0 : 2,
     no_leidas: params.get('no_leidas') === '1',
     page: 1,
     per_page: PER_PAGE,
