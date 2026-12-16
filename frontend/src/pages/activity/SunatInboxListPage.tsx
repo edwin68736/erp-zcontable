@@ -28,6 +28,7 @@ import {
 import { PAGE_WORKSPACE_CLASS } from '../../constants/pageLayout';
 import {
   activityModulePath,
+  buzonCompanyPath,
   workspaceHomePath,
   type ActivityWorkspace,
 } from '../../navigation/activityRoutes';
@@ -773,7 +774,7 @@ const [syncingId, setSyncingId] = useState(0);
                           <td className={TD}>
                             <div className="flex items-center gap-1.5">
                                 <Link
-                                  to={`/tools/notificaciones-sunat/${row.company_id}?tipo=2`}
+                                  to={buzonCompanyPath(workspace, row.company_id, { periodYm, weekStart })}
                                   title="Ver las notificaciones de SUNAT de la empresa (ahí se actualiza lo leído y se ingresa a SUNAT)"
                                   aria-label={`Notificaciones de SUNAT: ${row.business_name}`}
                                   className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-primary-700 hover:bg-primary-50"
@@ -990,7 +991,7 @@ onUpload={(slotIndex, mailboxType, file) =>
       />
 
       <NotApplicableCarryOver activity="sunat_inbox" periodYm={periodYm} onApplied={() => void load()} />
-      {buzonModal ? <BuzonNotificationsModal modal={buzonModal} onClose={() => setBuzonModal(null)} /> : null}
+      {buzonModal ? <BuzonNotificationsModal modal={buzonModal} onClose={() => setBuzonModal(null)} buzonHref={buzonCompanyPath(workspace, buzonModal.companyId, { periodYm, weekStart })} /> : null}
 </div>
   );
 };

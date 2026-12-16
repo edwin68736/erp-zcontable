@@ -46,7 +46,7 @@ function leidaTexto(item: BuzonWeekItem): string {
 
 export type BuzonModalData = { companyId: number; company: string; title: string; day: BuzonWeekDay };
 
-export function BuzonNotificationsModal({ modal, onClose }: { modal: BuzonModalData; onClose: () => void }) {
+export function BuzonNotificationsModal({ modal, onClose, buzonHref }: { modal: BuzonModalData; onClose: () => void; buzonHref: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -83,7 +83,7 @@ export function BuzonNotificationsModal({ modal, onClose }: { modal: BuzonModalD
           ))}
         </ul>
         <div className="border-t border-slate-100 px-4 py-2 text-right">
-          <Link to={`/tools/notificaciones-sunat/${modal.companyId}?tipo=2`} className="text-sm font-medium text-primary-700 hover:underline">
+          <Link to={buzonHref} className="text-sm font-medium text-primary-700 hover:underline">
             Ver todo el buzón de la empresa →
           </Link>
         </div>

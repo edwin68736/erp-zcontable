@@ -6,7 +6,7 @@ import {
   mailboxStatusLabel,
 } from '../../components/activity/sunatInboxConfig';
 import { PAGE_WORKSPACE_CLASS } from '../../constants/pageLayout';
-import { activityModulePath, type ActivityWorkspace } from '../../navigation/activityRoutes';
+import { activityModulePath, buzonCompanyPath, type ActivityWorkspace } from '../../navigation/activityRoutes';
 import { auth } from '../../services/auth';
 import { P } from '../../rbac/codes';
 import {
@@ -235,7 +235,7 @@ const SunatInboxDetailPage = ({ workspace }: SunatInboxDetailPageProps) => {
         </div>
         {detail.slots.some((s) => s.sunat.buzon) && auth.hasPermission(P.companyCredentialsView) ? (
           <p className="px-4 pt-3">
-            <Link to={`/tools/notificaciones-sunat/${companyId}?tipo=2`} className="text-sm font-medium text-primary-700 hover:underline">
+            <Link to={buzonCompanyPath(workspace, companyId, { periodYm, weekStart })} className="text-sm font-medium text-primary-700 hover:underline">
               Ver las notificaciones SUNAT de la empresa →
             </Link>
           </p>

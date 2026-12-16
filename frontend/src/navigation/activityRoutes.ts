@@ -119,6 +119,22 @@ export function activityModulePath(workspace: ActivityWorkspace, moduleId: Activ
   return `${activitiesBasePath(workspace)}/${moduleId}`;
 }
 
+/**
+ * Pantalla del buzón de SUNAT de una empresa dentro de su módulo (cada módulo tiene su propia ruta y su propia página):
+ * `/assistant/notificaciones-sunat` o `/supervisors/notificaciones-sunat`, más `/:companyId`.
+ */
+export function buzonCompanyBasePath(workspace: ActivityWorkspace): string {
+  return workspace === 'assistant' ? '/assistant/notificaciones-sunat' : '/supervisors/notificaciones-sunat';
+}
+
+/** Enlace al buzón de una empresa; period_ym y week_start permiten volver a la lista en la misma semana. */
+export function buzonCompanyPath(workspace: ActivityWorkspace, companyId: number, ctx?: { periodYm?: string; weekStart?: string }): string {
+  const q = new URLSearchParams({ tipo: '2' });
+  if (ctx?.periodYm) q.set('period_ym', ctx.periodYm);
+  if (ctx?.weekStart) q.set('week_start', ctx.weekStart);
+  return `${buzonCompanyBasePath(workspace)}/${companyId}?${q.toString()}`;
+}
+
 export function activityModuleMeta(moduleId: string): ActivityModuleMeta | undefined {
   return ACTIVITY_MODULES.find((m) => m.id === moduleId);
 }

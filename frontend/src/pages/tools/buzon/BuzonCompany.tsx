@@ -41,13 +41,23 @@ function BuzonError({ error }: { error: BuzonApiError }) {
   );
 }
 
+type ViewProps = {
+  companyId: number;
+  /** Filtros con los que abre: 2 = notificaciones (lo que se trabaja), 1 = mensajes, 0 = todo. */
+  initialTipo?: 0 | 1 | 2;
+  initialNoLeidas?: boolean;
+  /** A dónde lleva la flecha de «volver a la lista»: cada módulo vuelve a su propia lista. */
+  backTo?: string;
+  /** Ruta de esta pantalla en su módulo (sin el id de empresa); la usa el indicador de tareas para volver aquí. */
+  basePath?: string;
+};
+
 /**
- * Herramientas → Notificaciones SUNAT → una empresa. Lo primero que se ve es lo ya guardado de la última
- * sincronización; «Sincronizar» entra a SUNAT con la clave de la empresa y actualiza el buzón (una empresa a la vez).
+ * Buzón de una empresa: lo ya guardado de la última sincronización; «Sincronizar» entra a SUNAT con la clave de la
+ * empresa y actualiza el buzón (una empresa a la vez). Es el cuerpo común: cada módulo (Herramientas, Asistente,
+ * Supervisores) tiene su propia página con su propia ruta que lo usa.
  */
-const BuzonCompany = () => {
-  const { companyId: rawId } = useParams();
-  const companyId = Number(rawId);
+export const BuzonCompanyView = ({ companyId, initialTipo = 2, initialNoLeidas = false, backTo = '/tools/notificaciones-sunat', basePath = '/tools/notificaciones-sunat' }: ViewProps) => {
   const [company, setCompany] = useState<CompanyAccessCredentialRow | null>(null);
   const [companyError, setCompanyError] = useState('');
   const [detail, setDetail] = useState<BuzonDetail | null>(null);
@@ -58,12 +68,9 @@ const BuzonCompany = () => {
   const syncing = task?.status === 'running';
   const ownTask = useRef<number | null>(null);
   const [syncError, setSyncError] = useState<BuzonApiError | null>(null);
-  // El aviso flotante y la lista de empresas abren esta pantalla ya filtrada: ?tipo=2&no_leidas=1.
-  const [params] = useSearchParams();
   const [filters, setFilters] = useState<BuzonFilters>(() => ({
-    // Por defecto las notificaciones (lo que se trabaja); los mensajes de SUNAT son solo informativos.
-    tipo: params.get('tipo') === '1' ? 1 : params.get('tipo') === '0' ? 0 : 2,
-    no_leidas: params.get('no_leidas') === '1',
+    tipo: initialTipo,
+    no_leidas: initialNoLeidas,
     page: 1,
     per_page: PER_PAGE,
   }));
@@ -118,7 +125,7 @@ const BuzonCompany = () => {
       companyId,
       companyName: company?.business_name || `Empresa ${companyId}`,
       detail: 'Sincronización del buzón',
-      href: `/tools/notificaciones-sunat/${companyId}`,
+      href: `${basePath}/${companyId}`,
     });
     ownTask.current = t.id;
     try {
@@ -172,7 +179,7 @@ const BuzonCompany = () => {
     <div className="space-y-3">
       <div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-          <Link to="/tools/notificaciones-sunat" title="Volver a la lista" aria-label="Volver a la lista" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-primary-700">
+          <Link to={backTo} title="Volver a la lista" aria-label="Volver a la lista" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-primary-700">
             <i className="fas fa-arrow-left text-xs" aria-hidden />
           </Link>
           <PageHeading>{company?.business_name || 'Notificaciones SUNAT'}</PageHeading>
@@ -430,6 +437,17 @@ const BuzonCompany = () => {
       {sunatTarget && company ? <SunatAccessModal row={company} target={sunatTarget} onClose={() => setSunatTarget(null)} /> : null}
     </div>
   );
+};
+
+/** Herramientas → Notificaciones SUNAT → una empresa (página con ruta propia). */
+const BuzonCompany = () => {
+  const { companyId: rawId } = useParams();
+  // La lista de empresas y el aviso flotante abren esta pantalla ya filtrada: ?tipo=2&no_leidas=1.
+  const [params] = useSearchParams();
+  const companyId = Number(rawId);
+  if (!Number.isFinite(companyId) || companyId <= 0) return <p className="pt-4 text-sm text-red-700">Empresa no válida.</p>;
+  const tipo = params.get('tipo') === '1' ? 1 : params.get('tipo') === '0' ? 0 : 2;
+  return <BuzonCompanyView key={companyId} companyId={companyId} initialTipo={tipo} initialNoLeidas={params.get('no_leidas') === '1'} />;
 };
 
 export default BuzonCompany;
