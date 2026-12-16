@@ -10,6 +10,7 @@ import { ETIQUETA_BADGE, buzonBadge, fmtDateTime, timeAgo } from './buzonUi';
 import Alert from '../../../components/ui/Alert';
 import { notify } from '../../../utils/notify';
 import SunatAccessModal from '../../../components/finance/SunatAccessModal';
+import { SUNAT_TARGETS, type SunatAccessTarget } from '../../../utils/sunatSol';
 import { emitBuzonUpdated } from '../../../utils/buzonUnread';
 import LongTaskPanel from '../../../components/LongTaskPanel';
 import { failTask, finishTask, startTask, taskKey } from '../../../utils/longTasks';
@@ -67,7 +68,7 @@ const BuzonCompany = () => {
     per_page: PER_PAGE,
   }));
   // «Ingresar a SUNAT»: la persona lee ahí sus notificaciones (eso las marca como leídas en SUNAT) y luego actualiza aquí.
-  const [sunatOpen, setSunatOpen] = useState(false);
+  const [sunatTarget, setSunatTarget] = useState<SunatAccessTarget | null>(null);
   const [visitedSunat, setVisitedSunat] = useState(false);
   const [qInput, setQInput] = useState('');
 
@@ -213,18 +214,31 @@ const BuzonCompany = () => {
             </div>
           ))}
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              disabled={!hasKey}
-              onClick={() => {
-                setSunatOpen(true);
-                setVisitedSunat(true);
-              }}
-              title={!hasKey ? 'La empresa no tiene clave SOL' : 'Entrar a SUNAT con la clave de la empresa para leer sus notificaciones'}
-            >
-              <i className="fas fa-arrow-up-right-from-square mr-1.5" aria-hidden />
-              Ingresar a SUNAT
-            </Button>
+            {(['sunat', 'sunafil'] as const).map((target) => {
+              const { label, image, imageWidth } = SUNAT_TARGETS[target];
+              return (
+                <button
+                  key={target}
+                  type="button"
+                  disabled={!hasKey}
+                  onClick={() => {
+                    setSunatTarget(target);
+                    if (target === 'sunat') setVisitedSunat(true);
+                  }}
+                  title={
+                    !hasKey
+                      ? 'La empresa no tiene clave SOL'
+                      : target === 'sunat'
+                        ? 'Entrar a SUNAT con la clave de la empresa para leer sus notificaciones'
+                        : 'Entrar a SUNAFIL (casilla electrónica) con la clave SOL de la empresa'
+                  }
+                  aria-label={`Ingresar a ${label}`}
+                  className="inline-flex shrink-0 rounded-full bg-white ring-1 ring-slate-200 transition hover:shadow-sm hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:grayscale disabled:hover:shadow-none disabled:hover:brightness-100"
+                >
+                  <img src={image} width={imageWidth} height={96} alt="" aria-hidden draggable={false} className="h-8 w-auto max-w-none shrink-0 select-none" />
+                </button>
+              );
+            })}
             <Button disabled={syncing || !hasKey || blocked || otherRunning} onClick={() => void sync()} title={!hasKey ? 'La empresa no tiene clave SOL' : 'Leer de nuevo el buzón en SUNAT y ver qué quedó leído'}>
               <i className={`fas ${syncing ? 'fa-spinner fa-spin' : 'fa-rotate'} mr-1.5`} aria-hidden />
               {syncing ? 'Sincronizando…' : visitedSunat ? 'Actualizar lo leído' : 'Sincronizar'}
@@ -413,7 +427,7 @@ const BuzonCompany = () => {
       ) : null}
       {loading && !detail ? <Spinner label="Cargando lo guardado…" /> : null}
       {listError && !detail ? <BuzonError error={listError} /> : null}
-      {sunatOpen && company ? <SunatAccessModal row={company} onClose={() => setSunatOpen(false)} /> : null}
+      {sunatTarget && company ? <SunatAccessModal row={company} target={sunatTarget} onClose={() => setSunatTarget(null)} /> : null}
     </div>
   );
 };
