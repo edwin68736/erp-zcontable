@@ -2,10 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Pagination from '../../components/Pagination';
 import ActivityPeriodFilter from '../../components/activity/ActivityPeriodFilter';
-import {
-  MailboxCaptureSlotCell,
-  MailboxCaptureSlotHeader,
-} from '../../components/activity/MailboxCaptureSlotCell';
+import MailboxCapturesModal, { MailboxCapturesSummary } from '../../components/activity/MailboxCapturesModal';
 import { RowActionLink } from '../../components/activity/RowActionLink';
 import ActivityOwnerFilters from '../../components/activity/ActivityOwnerFilters';
 import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction';
@@ -48,7 +45,6 @@ import { defaultWeekStartForPeriod, formatMailboxWeekContext, formatWeekOptionLa
 import { countMailboxWeekProgress, summarizeMailboxSlots } from '../../utils/mailboxCaptureUtils';
 import { extractApiErrorMessage } from '../../utils/apiError';
 import { exportSunatInboxReportExcel } from '../../utils/sunatInboxExcelExport';
-import { useElementHeight } from '../../hooks/useElementHeight';
 import { Z_HEAD_ROW, Z_HEAD_ROW1, frozenIdBodyCellStyle, frozenIdHeadCellStyle } from '../../components/activity/stickyTable';
 import PageHeading from '../../components/ui/PageHeading';
 import Alert from '../../components/ui/Alert';
@@ -125,9 +121,10 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
   const [error, setError] = useState('');
   const [verifyError, setVerifyError] = useState('');
   const [exportingExcel, setExportingExcel] = useState(false);
-  const [headRow1Ref, headRow1H] = useElementHeight<HTMLTableCellElement>();
   const [soloSinLeer, setSoloSinLeer] = useState(false);
   const [buzonModal, setBuzonModal] = useState<BuzonHistoryData | null>(null);
+  // Ventana de cargas: la empresa y, en la vista de mes, la semana de la columna (null = la semana elegida).
+  const [capturesModal, setCapturesModal] = useState<{ companyId: number; weekStart: string | null } | null>(null);
 const [syncingId, setSyncingId] = useState(0);
   const syncTask = useTask(taskKey('buzon', syncingId));
 
@@ -417,17 +414,15 @@ const [syncingId, setSyncingId] = useState(0);
   );
 
   const fixedColSpan = 7;
-  const soloSunafil = (slots: SunatInboxCaptureSlot[]) => slots.length > 0 && slots.every((s) => !!s.sunat.buzon);
-  const weekNarrow = rows.length > 0 && rows.every((r) => soloSunafil(r.slots));
-  const monthNarrow = (ws: string) => monthRows.length > 0 && monthRows.every((r) => soloSunafil(r.weeks[ws] ?? []));
-  const slotTd = (narrow: boolean) =>
-    `px-2 py-2 text-sm text-slate-700 border-t border-slate-100 align-top ${narrow ? 'min-w-[18.5rem] w-[18.5rem]' : 'min-w-[36.5rem] w-[36.5rem]'}`;
+  // Las cargas se ven y se hacen en una ventana; la tabla solo lleva el estado de cada carga y un botón.
+  const normSlots = (slots: SunatInboxCaptureSlot[]) => slotIndices.map((idx) => slots.find((s) => s.slot_index === idx) ?? EMPTY_SLOT_FALLBACK(idx));
+  const capturesActionLabel = canUpload ? 'Cargar' : canVerify ? 'Revisar' : 'Ver';
   // Desde que SUNAT se mide con el buzón, su estado va en el bloque SUNAT y las cargas son solo de SUNAFIL.
   const sunatState = rows.some((r) => r.slots.some((s) => !!s.sunat.buzon));
   // Con permiso: Hoy + Historial + Buzón. Sin permiso, solo el estado (si la semana ya se mide con el buzón).
   const sunatCols = showBuzon ? 3 : sunatState ? 1 : 0;
   const headRows = sunatCols > 0 ? 2 : 1;
-  const totalCols = scope === 'month' ? fixedColSpan + weekOptions.length * capturesPerWeek : fixedColSpan + sunatCols + capturesPerWeek;
+  const totalCols = scope === 'month' ? fixedColSpan + weekOptions.length : fixedColSpan + sunatCols + 1;
 
   return (
     <div className={PAGE_WORKSPACE_CLASS}>
@@ -610,9 +605,9 @@ const [syncingId, setSyncingId] = useState(0);
                         Notificaciones SUNAT
                       </th>
                     ) : null}
-                    {slotIndices.map((idx) => (
-                      <MailboxCaptureSlotHeader key={idx} rowSpan={headRows} slotIndex={idx} totalSlots={capturesPerWeek} narrow={weekNarrow} prefix={sunatState ? 'SUNAFIL' : undefined} />
-                    ))}
+                    <th rowSpan={headRows} className={TH} title="Estado de cada carga; el botón abre la ventana para subir, ver, verificar u observar.">
+                      {sunatState ? 'SUNAFIL' : 'Cargas'}
+                    </th>
                   </tr>
                   {sunatCols > 0 ? (
                     <tr className="bg-sky-50">
@@ -784,31 +779,19 @@ const [syncingId, setSyncingId] = useState(0);
                           </td>
                         ) : null}
                         {(row.suspendida || row.no_corresponde) && !hasCaptureFiles(row.slots) ? (
-                          <td colSpan={capturesPerWeek} className="px-3 py-3 text-sm text-slate-400 border-t border-slate-100">
+                          <td className="px-3 py-3 text-xs text-slate-400 border-t border-slate-100 whitespace-nowrap">
                             {row.suspendida ? 'Suspendida' : 'No corresponde'} en este periodo
                           </td>
-                        ) : slotIndices.map((idx) => {
-                          const slot = row.slots.find((s) => s.slot_index === idx) ?? EMPTY_SLOT_FALLBACK(idx);
-                          return (
-                            <td key={idx} className={slotTd(weekNarrow)}>
-                              <MailboxCaptureSlotCell
-                                slot={slot}
-                                canUpload={canUpload && !row.suspendida && !row.no_corresponde}
-                                canVerify={canVerify && !row.suspendida && !row.no_corresponde}
-                                uploadKey={`${row.company_id}-${weekStart}`}
-onUpload={(slotIndex, mailboxType, file) =>
-                                  handleUpload(row.company_id, slotIndex, mailboxType, file)
-                                }
-                                onVerify={(slotId, mailboxType) =>
-                                  handleVerify(row.company_id, slotId, mailboxType)
-                                }
-                                onObserve={(slotId, mailboxType, observation) =>
-                                  handleObserve(row.company_id, slotId, mailboxType, observation)
-                                }
-                              />
-                            </td>
-                          );
-                        })}
+                        ) : (
+                          <td className={`${TD} px-2`}>
+                            <MailboxCapturesSummary
+                              slots={normSlots(row.slots)}
+                              actionLabel={capturesActionLabel}
+                              label={row.business_name}
+                              onOpen={() => setCapturesModal({ companyId: row.company_id, weekStart: null })}
+                            />
+                          </td>
+                        )}
                       </tr>
                       );
                     })
@@ -819,30 +802,18 @@ onUpload={(slotIndex, mailboxType, file) =>
               <>
                 <thead>
                   <tr className="bg-slate-50" style={{ position: 'sticky', top: 0, zIndex: Z_HEAD_ROW1 }}>
-                    <th rowSpan={2} className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('code')}>Código</th>
-                    <th rowSpan={2} className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('dig')}>Dígito</th>
-                    <th rowSpan={2} className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('name')}>Razón social</th>
-                    <th rowSpan={2} className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('ruc')}>RUC</th>
-                    <th rowSpan={2} className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('assistant')}>Asistente</th>
-                    <th rowSpan={2} className={TH}>Acciones</th>
-                    <th rowSpan={2} className={TH}>Resumen (mes)</th>
-                    {weekOptions.map((w, i) => (
-                      <th
-                        key={w.week_start}
-                        ref={i === 0 ? headRow1Ref : undefined}
-                        colSpan={capturesPerWeek}
-                        className="px-2 py-2.5 text-center text-xs font-semibold uppercase text-slate-500 whitespace-nowrap border-l border-slate-200"
-                      >
+                    <th className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('code')}>Código</th>
+                    <th className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('dig')}>Dígito</th>
+                    <th className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('name')}>Razón social</th>
+                    <th className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('ruc')}>RUC</th>
+                    <th className={`${TH} bg-slate-50`} style={frozenIdHeadCellStyle('assistant')}>Asistente</th>
+                    <th className={TH}>Acciones</th>
+                    <th className={TH}>Resumen (mes)</th>
+                    {weekOptions.map((w) => (
+                      <th key={w.week_start} className="px-2 py-2.5 text-center text-xs font-semibold uppercase text-slate-500 whitespace-nowrap border-l border-slate-200">
                         {formatWeekOptionLabel(w)}
                       </th>
                     ))}
-                  </tr>
-                  <tr className="bg-slate-50" style={{ position: 'sticky', top: headRow1H, zIndex: Z_HEAD_ROW }}>
-                    {weekOptions.flatMap((w) =>
-                      slotIndices.map((idx) => (
-                        <MailboxCaptureSlotHeader key={`${w.week_start}-${idx}`} slotIndex={idx} totalSlots={capturesPerWeek} narrow={monthNarrow(w.week_start)} />
-                      )),
-                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -926,37 +897,21 @@ onUpload={(slotIndex, mailboxType, file) =>
                             </span>
                           </td>
                           {(row.suspendida || row.no_corresponde) && !hasCaptureFiles(Object.values(row.weeks).flat()) ? (
-                            <td colSpan={weekOptions.length * capturesPerWeek} className="px-3 py-3 text-sm text-slate-400 border-t border-slate-100">
+                            <td colSpan={weekOptions.length} className="px-3 py-3 text-sm text-slate-400 border-t border-slate-100">
                               {row.suspendida ? 'Suspendida' : 'No corresponde'} en este periodo
                             </td>
-                          ) : weekOptions.flatMap((w) => {
-                            const weekSlots = row.weeks[w.week_start] ?? [];
-                            return slotIndices.map((idx) => {
-                              const slot = weekSlots.find((s) => s.slot_index === idx) ?? EMPTY_SLOT_FALLBACK(idx);
-                              return (
-                                <td
-                                  key={`${w.week_start}-${idx}`}
-                                  className={slotTd(monthNarrow(w.week_start))}
-                                >
-                                  <MailboxCaptureSlotCell
-                                    slot={slot}
-                                    canUpload={canUpload && !row.suspendida && !row.no_corresponde}
-                                    canVerify={canVerify && !row.suspendida && !row.no_corresponde}
-                                    uploadKey={`${row.company_id}-${w.week_start}`}
-                                    onUpload={(slotIndex, mailboxType, file) =>
-                                      handleMonthUpload(row.company_id, w.week_start, slotIndex, mailboxType, file)
-                                    }
-                                    onVerify={(slotId, mailboxType) =>
-                                      handleMonthVerify(row.company_id, w.week_start, slotId, mailboxType)
-                                    }
-                                    onObserve={(slotId, mailboxType, observation) =>
-                                      handleMonthObserve(row.company_id, w.week_start, slotId, mailboxType, observation)
-                                    }
-                                  />
-                                </td>
-                              );
-                            });
-                          })}
+                          ) : (
+                            weekOptions.map((w) => (
+                              <td key={w.week_start} className={`${TD} px-2 border-l border-slate-100`}>
+                                <MailboxCapturesSummary
+                                  slots={normSlots(row.weeks[w.week_start] ?? [])}
+                                  actionLabel={capturesActionLabel}
+                                  label={`${row.business_name} · ${formatWeekOptionLabel(w)}`}
+                                  onOpen={() => setCapturesModal({ companyId: row.company_id, weekStart: w.week_start })}
+                                />
+                              </td>
+                            ))
+                          )}
                         </tr>
                       );
                     })
@@ -980,6 +935,35 @@ onUpload={(slotIndex, mailboxType, file) =>
       />
 
       <NotApplicableCarryOver activity="sunat_inbox" periodYm={periodYm} onApplied={() => void load()} />
+      {capturesModal ? (() => {
+        const { companyId, weekStart: modalWeek } = capturesModal;
+        const month = modalWeek !== null;
+        const row = month ? monthRows.find((r) => r.company_id === companyId) : rows.find((r) => r.company_id === companyId);
+        if (!row) return null;
+        const slots = month ? (row as SunatInboxExportRow).weeks[modalWeek] ?? [] : (row as SunatInboxListRow).slots;
+        const locked = !!row.suspendida || !!row.no_corresponde;
+        const week = weekOptions.find((w) => w.week_start === (modalWeek ?? weekStart));
+        return (
+          <MailboxCapturesModal
+            company={row.business_name}
+            subtitle={`${week ? formatWeekOptionLabel(week) : ''} · ${periodYm}`}
+            slots={normSlots(slots)}
+            canUpload={canUpload && !locked}
+            canVerify={canVerify && !locked}
+            uploadKey={`${companyId}-${modalWeek ?? weekStart}`}
+            onUpload={(slotIndex, mailboxType, file) =>
+              month ? handleMonthUpload(companyId, modalWeek, slotIndex, mailboxType, file) : handleUpload(companyId, slotIndex, mailboxType, file)
+            }
+            onVerify={(slotId, mailboxType) =>
+              month ? handleMonthVerify(companyId, modalWeek, slotId, mailboxType) : handleVerify(companyId, slotId, mailboxType)
+            }
+            onObserve={(slotId, mailboxType, observation) =>
+              month ? handleMonthObserve(companyId, modalWeek, slotId, mailboxType, observation) : handleObserve(companyId, slotId, mailboxType, observation)
+            }
+            onClose={() => setCapturesModal(null)}
+          />
+        );
+      })() : null}
       {buzonModal ? <BuzonHistoryModal data={buzonModal} onClose={() => setBuzonModal(null)} buzonHref={buzonCompanyPath(workspace, buzonModal.companyId, { periodYm, weekStart })} /> : null}
 </div>
   );
