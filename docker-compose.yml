@@ -66,6 +66,10 @@ services:
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
       ENFORCE_STRONG_SECRETS: ${ENFORCE_STRONG_SECRETS:-}
 
+      # Buzón SOL: primer día que SUNAT se mide con las notificaciones (AAAA-MM-DD). Vacío = el valor por defecto del código.
+      # Una fecha lejana (2099-01-01) devuelve todas las semanas a las 2 cargas de captura de SUNAT y SUNAFIL.
+      BUZON_CONTROL_DESDE: ${BUZON_CONTROL_DESDE:-}
+
       PORT: ${PORT}
 
       STORAGE_PATH: ${STORAGE_PATH}
