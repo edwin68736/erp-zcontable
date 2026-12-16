@@ -136,6 +136,9 @@ const [syncingId, setSyncingId] = useState(0);
   // Posición de hoy en la semana mostrada (-1 si es otra semana o domingo).
   const todayIdx = dates.indexOf(today);
   const weekIsCurrent = todayIdx >= 0;
+  // El bloque diario de SUNAT solo sale en semanas que ya se miden con las notificaciones; antes (o con la fecha
+  // de control lejana) la semana se trabaja solo con capturas y no se muestra.
+  const buzonOn = showBuzon && !!buzon.week && buzon.week.meta.control_desde <= dates[dates.length - 1];
 
   const capturesPerWeek = meta?.captures_per_week ?? 2;
   const weekOptions = meta?.weeks?.length ? meta.weeks : weeksInPeriodYM(periodYm);
@@ -420,7 +423,7 @@ const [syncingId, setSyncingId] = useState(0);
   // Desde que SUNAT se mide con el buzón, su estado va en el bloque SUNAT y las cargas son solo de SUNAFIL.
   const sunatState = rows.some((r) => r.slots.some((s) => !!s.sunat.buzon));
   // Con permiso: Hoy + Historial + Buzón. Sin permiso, solo el estado (si la semana ya se mide con el buzón).
-  const sunatCols = showBuzon ? 3 : sunatState ? 1 : 0;
+  const sunatCols = buzonOn ? 3 : sunatState ? 1 : 0;
   const headRows = sunatCols > 0 ? 2 : 1;
   const totalCols = scope === 'month' ? fixedColSpan + weekOptions.length : fixedColSpan + sunatCols + 1;
 
@@ -506,7 +509,7 @@ const [syncingId, setSyncingId] = useState(0);
             ))}
           </select>
         </div>
-        {showBuzon ? (
+        {buzonOn ? (
           <label className="flex items-center gap-2 py-2 text-sm text-slate-700 whitespace-nowrap">
             <input type="checkbox" checked={soloSinLeer} onChange={(e) => setSoloSinLeer(e.target.checked)} className="h-4 w-4 rounded border-slate-300" />
             Solo con notificaciones sin leer
@@ -577,7 +580,7 @@ const [syncingId, setSyncingId] = useState(0);
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm max-w-full overflow-clip">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 border-b border-slate-100 bg-slate-50/80 text-xs text-slate-600">
           <span>{contextLabel}</span>
-          {showBuzon && buzon.week ? (
+          {buzonOn && buzon.week ? (
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="font-semibold">Notificaciones SUNAT:</span>
               <span>
@@ -611,17 +614,17 @@ const [syncingId, setSyncingId] = useState(0);
                   </tr>
                   {sunatCols > 0 ? (
                     <tr className="bg-sky-50">
-                      {showBuzon || sunatState ? (
+                      {buzonOn || sunatState ? (
                         <th className={TH} title="Estado de las notificaciones de hoy; en una semana pasada, el resumen de sus días.">
                           {weekIsCurrent ? 'Hoy' : 'Estado'}
                         </th>
                       ) : null}
-                      {showBuzon ? (
+                      {buzonOn ? (
                         <th className={TH} title="Historial de la semana: cada día con sus notificaciones, su fecha de publicación y de lectura.">
                           Historial
                         </th>
                       ) : null}
-                      {showBuzon ? <th className={TH}>Buzón</th> : null}
+                      {buzonOn ? <th className={TH}>Buzón</th> : null}
                     </tr>
                   ) : null}
                 </thead>
@@ -712,7 +715,7 @@ const [syncingId, setSyncingId] = useState(0);
                             {row.suspendida ? 'Suspendida' : row.no_corresponde ? 'No corresponde' : mailboxStatusLabel(row.summary_status)}
                           </span>
                         </td>
-                        {showBuzon || sunatState ? (
+                        {buzonOn || sunatState ? (
                           <td className={TD}>
                             {!notif ? (
                               <span className="text-slate-300">…</span>
@@ -737,7 +740,7 @@ const [syncingId, setSyncingId] = useState(0);
                             )}
                           </td>
                         ) : null}
-                        {showBuzon ? (
+                        {buzonOn ? (
                           <td className={TD}>
                             {notif ? (
                               <button
@@ -754,7 +757,7 @@ const [syncingId, setSyncingId] = useState(0);
                             )}
                           </td>
                         ) : null}
-                        {showBuzon ? (
+                        {buzonOn ? (
                           <td className={TD}>
                             <div className="flex items-center gap-1.5">
                                 <Link
