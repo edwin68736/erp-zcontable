@@ -95,6 +95,7 @@ func AutoMigrate() error {
 		&models.CompanyAccessCredential{},
 		&models.CompanyAccessLog{},
 		&models.SunatBuzonMessage{},
+		&models.SunatBuzonDayLog{},
 		&models.SunatBuzonSync{},
 		&models.SireDownload{},
 		&models.SireCpeFile{},

@@ -177,11 +177,13 @@ func TestBuzon_SegundaSincronizacionMarcaNuevosYRetirados(t *testing.T) {
 	if vis, _ := svc.Messages(id, BuzonFilter{}); vis.Total != 3 {
 		t.Errorf("el listado solo muestra lo que sigue en el buzón: %d", vis.Total)
 	}
-	if err := svc.MarkSeen(id); err != nil {
+	// «Nuevo» no depende de ningún clic: la siguiente sincronización ya no lo considera nuevo.
+	st2, err := svc.SyncCompany(id, nil, BuzonSourceNightly, 0, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if st := svc.State(id); st.Nuevos != 0 {
-		t.Errorf("tras marcar visto: %+v", st)
+	if st2.Nuevos != 0 {
+		t.Errorf("tras otra sincronización: %+v", st2)
 	}
 	if n, _ := svc.Messages(id, BuzonFilter{OnlyNew: true}); n.Total != 0 {
 		t.Errorf("quedaron nuevos: %d", n.Total)

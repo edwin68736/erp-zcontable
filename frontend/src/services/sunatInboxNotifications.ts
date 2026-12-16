@@ -21,6 +21,8 @@ export interface BuzonWeekItem {
   leido_en_dia: boolean;
   /** Cuándo detectó una sincronización que se había leído. */
   leido_at?: string;
+  /** Ya estaba leída cuando se empezó a registrar la empresa: no se sabe cuándo se leyó. */
+  ya_leida?: boolean;
   urgente: boolean;
 }
 

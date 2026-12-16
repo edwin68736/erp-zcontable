@@ -489,7 +489,6 @@ func Setup(app *fiber.App) {
 	buzon.Get("/unread", buzonCtrl.UnreadAPI)
 	buzon.Get("/:companyId", buzonCtrl.GetAPI)
 	buzon.Post("/:companyId/sync", buzonCtrl.SyncAPI)
-	buzon.Post("/:companyId/seen", buzonCtrl.SeenAPI)
 
 	// Cronograma de vencimientos SUNAT (referencia del estudio; solo se edita, nunca se crea)
 	api.Get("/finance/sunat-due-dates", middleware.RequirePermission(rbac.FinanceSunatDueDatesView), sunatDueDateCtrl.ListAPI)

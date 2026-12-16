@@ -3,6 +3,8 @@ package services
 import (
 	"testing"
 	"time"
+
+	"miappfiber/models"
 )
 
 func TestBuzonDia(t *testing.T) {
@@ -110,5 +112,82 @@ func TestBuzonLecturaDetectada(t *testing.T) {
 	sync()
 	if again := detected(1); again == nil || !again.Equal(*first) {
 		t.Fatalf("la hora de detección no debe cambiar: %v -> %v", first, again)
+	}
+}
+
+// El día que cierra se guarda como foto: ya no cambia aunque SUNAT quite el mensaje del buzón.
+func TestBuzonDiaCerradoSeGuardaComoFoto(t *testing.T) {
+	db := setupSunatInboxSummaryTestDB(t)
+	if err := db.AutoMigrate(&models.SunatBuzonMessage{}, &models.SunatBuzonSync{}, &models.SunatBuzonDayLog{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	t.Setenv("BUZON_CONTROL_DESDE", "2026-12-07")
+	at := func(d, h, m int) time.Time { return time.Date(2026, 12, d, h, m, 0, 0, time.Local) }
+	co := seedEstudioCompany(t, db, "F001")
+	lastSync := at(10, 8, 0)
+	if err := db.Create(&models.SunatBuzonSync{CompanyID: co.ID, Status: "ok", LastSuccessAt: &lastSync}).Error; err != nil {
+		t.Fatal(err)
+	}
+	pub := at(9, 10, 0) // miércoles, sin leer
+	msg := models.SunatBuzonMessage{CompanyID: co.ID, CodMensaje: 1, Tipo: 2, Asunto: "Orden de pago", FecPublica: &pub, EnBuzon: true}
+	if err := db.Create(&msg).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := NewSunatBuzonService()
+	now := at(10, 9, 0) // jueves, ya pasó la gracia de la madrugada
+	week := func() BuzonWeekRow {
+		t.Helper()
+		res, err := svc.WeekNotifications(BuzonWeekParams{WeekStart: "2026-12-07", CompanyIDs: []uint{co.ID}}, now)
+		if err != nil || len(res.Data) != 1 {
+			t.Fatalf("semana: %v %v", err, res)
+		}
+		return res.Data[0]
+	}
+	wed := func(r BuzonWeekRow) BuzonWeekDay { return r.Days[2] }
+	if d := wed(week()); d.Estado != BuzonCorteVencido || d.NoLeidas != 1 || len(d.Items) != 1 {
+		t.Fatalf("miércoles: %+v", d)
+	}
+	var logs int64
+	db.Model(&models.SunatBuzonDayLog{}).Where("company_id = ?", co.ID).Count(&logs)
+	if logs != 3 { // lunes, martes (sin novedades) y miércoles; el jueves sigue abierto
+		t.Fatalf("fotos guardadas: %d", logs)
+	}
+	// SUNAT deja de listarlo: sin la foto el miércoles pasaría a «sin novedades».
+	db.Model(&msg).Update("en_buzon", false)
+	if d := wed(week()); d.Estado != BuzonCorteVencido || d.NoLeidas != 1 || len(d.Items) != 1 || d.Items[0].Asunto != "Orden de pago" {
+		t.Fatalf("el historial cambió: %+v", d)
+	}
+}
+
+func TestBuzonResultadoDeUnaNotificacion(t *testing.T) {
+	t.Setenv("BUZON_CONTROL_DESDE", "2026-12-07")
+	at := func(d, h int) time.Time { return time.Date(2026, 12, d, h, 0, 0, 0, time.Local) }
+	ptr := func(t time.Time) *time.Time { return &t }
+	for _, c := range []struct {
+		name string
+		m    models.SunatBuzonMessage
+		now  time.Time
+		dia  string
+		res  string
+	}{
+		{"sin leer, el día sigue abierto", models.SunatBuzonMessage{Tipo: 2, FecPublica: ptr(at(9, 10))}, at(9, 12), "2026-12-09", BuzonResDelDia},
+		{"sin leer, el día cerró", models.SunatBuzonMessage{Tipo: 2, FecPublica: ptr(at(9, 10))}, at(9, 19), "2026-12-09", BuzonResSinLeer},
+		{"leída en su día", models.SunatBuzonMessage{Tipo: 2, FecPublica: ptr(at(9, 10)), Leido: true, LeidoDetectadoAt: ptr(at(9, 11))}, at(10, 9), "2026-12-09", BuzonResLeidaEnDia},
+		{"leída al día siguiente", models.SunatBuzonMessage{Tipo: 2, FecPublica: ptr(at(9, 10)), Leido: true, LeidoDetectadoAt: ptr(at(10, 9))}, at(10, 12), "2026-12-09", BuzonResLeidaTarde},
+		{"publicada de noche: es del día siguiente", models.SunatBuzonMessage{Tipo: 2, FecPublica: ptr(at(9, 19))}, at(10, 9), "2026-12-10", BuzonResDelDia},
+		{"un mensaje no cuenta", models.SunatBuzonMessage{Tipo: 1, FecPublica: ptr(at(9, 10))}, at(10, 9), "", ""},
+		{"anterior al control no cuenta", models.SunatBuzonMessage{Tipo: 2, FecPublica: ptr(at(2, 10))}, at(10, 9), "", ""},
+	} {
+		if dia, res := buzonMessageResult(c.m, c.now); dia != c.dia || res != c.res {
+			t.Errorf("%s: %q %q, se esperaba %q %q", c.name, dia, res, c.dia, c.res)
+		}
+	}
+	// Lo que le toca leer el lunes incluye el sábado de noche y todo el domingo; el domingo no se trabaja.
+	from, to, ok := buzonDayWindow(at(14, 0))
+	if !ok || !from.Equal(at(12, 18)) || !to.Equal(at(14, 18)) {
+		t.Errorf("ventana del lunes: %v %v %v", from, to, ok)
+	}
+	if _, _, ok := buzonDayWindow(at(13, 0)); ok {
+		t.Error("el domingo no hay ventana")
 	}
 }

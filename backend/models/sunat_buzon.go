@@ -48,6 +48,23 @@ type SunatBuzonMessage struct {
 
 func (SunatBuzonMessage) TableName() string { return "sunat_buzon_messages" }
 
+// SunatBuzonDayLog la foto de un día de control ya cerrado de una empresa (lunes a sábado). Una vez escrita no se modifica:
+// el historial no cambia aunque después SUNAT quite un mensaje del buzón, la empresa se suspenda o cambien las reglas.
+// Los días que aún no cierran se calculan en el momento y no se guardan.
+type SunatBuzonDayLog struct {
+	ID        uint       `gorm:"primaryKey" json:"id"`
+	CompanyID uint       `gorm:"not null;uniqueIndex:ux_buzon_daylog,priority:1" json:"company_id"`
+	Day       string     `gorm:"size:10;not null;uniqueIndex:ux_buzon_daylog,priority:2" json:"day"` // AAAA-MM-DD
+	Estado    string     `gorm:"size:20;not null" json:"estado"`                                     // cumplido, vencido o sin_novedades
+	Leidas    int        `gorm:"not null;default:0" json:"leidas"`
+	NoLeidas  int        `gorm:"not null;default:0" json:"no_leidas"`
+	Items     string     `gorm:"type:text" json:"-"`  // JSON con las notificaciones del día (asunto, publicación, lectura)
+	LastSync  *time.Time `json:"last_sync,omitempty"` // última sincronización exitosa al momento de cerrar
+	ClosedAt  time.Time  `json:"closed_at"`
+}
+
+func (SunatBuzonDayLog) TableName() string { return "sunat_buzon_day_logs" }
+
 // SunatBuzonSync estado de la última sincronización del buzón de una empresa (una fila por empresa).
 type SunatBuzonSync struct {
 	ID        uint `gorm:"primaryKey" json:"id"`

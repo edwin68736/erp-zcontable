@@ -12,7 +12,7 @@ import SuspendCompanyAction from '../../components/activity/SuspendCompanyAction
 import NotApplicableAction from '../../components/activity/NotApplicableAction';
 import LockedRowAction from '../../components/activity/LockedRowAction';
 import NotApplicableCarryOver from '../../components/activity/NotApplicableCarryOver';
-import { BuzonDayCell, BuzonEstado, BuzonNotificationsModal, type BuzonModalData } from '../../components/activity/BuzonNotifications';
+import { BuzonEstado, BuzonHistoryModal, type BuzonHistoryData } from '../../components/activity/BuzonNotifications';
 import { useBuzonWeek } from '../../components/activity/useBuzonWeek';
 import LongTaskPanel from '../../components/LongTaskPanel';
 import { sunatBuzonService } from '../../services/sunatBuzon';
@@ -69,8 +69,6 @@ type SunatInboxListPageProps = {
 
 const TH = 'px-3 py-3 text-left text-xs font-semibold uppercase text-slate-500 whitespace-nowrap';
 const TD = 'px-3 py-3 text-sm text-slate-700 border-t border-slate-100 align-top';
-const TH_DAY = 'px-1.5 py-3 text-center text-xs font-semibold uppercase text-slate-500 whitespace-nowrap';
-const TD_DAY = 'px-1.5 py-3 text-center text-sm border-t border-slate-100 align-top';
 const DAY_NAMES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 const ID_LABELS = { code: 'Código', dig: 'Dígito', name: 'Razón social', ruc: 'RUC', assistant: 'Asistente' };
 
@@ -129,7 +127,7 @@ const SunatInboxListPage = ({ workspace }: SunatInboxListPageProps) => {
   const [exportingExcel, setExportingExcel] = useState(false);
   const [headRow1Ref, headRow1H] = useElementHeight<HTMLTableCellElement>();
   const [soloSinLeer, setSoloSinLeer] = useState(false);
-  const [buzonModal, setBuzonModal] = useState<BuzonModalData | null>(null);
+  const [buzonModal, setBuzonModal] = useState<BuzonHistoryData | null>(null);
 const [syncingId, setSyncingId] = useState(0);
   const syncTask = useTask(taskKey('buzon', syncingId));
 
@@ -138,6 +136,9 @@ const [syncingId, setSyncingId] = useState(0);
   const buzon = useBuzonWeek(showBuzon, weekStart, rows);
   const dates = useMemo(() => weekDates(weekStart), [weekStart]);
   const today = formatWeekStart(new Date());
+  // Posición de hoy en la semana mostrada (-1 si es otra semana o domingo).
+  const todayIdx = dates.indexOf(today);
+  const weekIsCurrent = todayIdx >= 0;
 
   const capturesPerWeek = meta?.captures_per_week ?? 2;
   const weekOptions = meta?.weeks?.length ? meta.weeks : weeksInPeriodYM(periodYm);
@@ -421,10 +422,10 @@ const [syncingId, setSyncingId] = useState(0);
   const monthNarrow = (ws: string) => monthRows.length > 0 && monthRows.every((r) => soloSunafil(r.weeks[ws] ?? []));
   const slotTd = (narrow: boolean) =>
     `px-2 py-2 text-sm text-slate-700 border-t border-slate-100 align-top ${narrow ? 'min-w-[18.5rem] w-[18.5rem]' : 'min-w-[36.5rem] w-[36.5rem]'}`;
-  const buzonCols = showBuzon ? DAY_NAMES.length + 1 : 0;
   // Desde que SUNAT se mide con el buzón, su estado va en el bloque SUNAT y las cargas son solo de SUNAFIL.
   const sunatState = rows.some((r) => r.slots.some((s) => !!s.sunat.buzon));
-  const sunatCols = buzonCols + (showBuzon ? 1 : 0) + (sunatState ? 1 : 0);
+  // Con permiso: Hoy + Historial + Buzón. Sin permiso, solo el estado (si la semana ya se mide con el buzón).
+  const sunatCols = showBuzon ? 3 : sunatState ? 1 : 0;
   const headRows = sunatCols > 0 ? 2 : 1;
   const totalCols = scope === 'month' ? fixedColSpan + weekOptions.length * capturesPerWeek : fixedColSpan + sunatCols + capturesPerWeek;
 
@@ -584,17 +585,9 @@ const [syncingId, setSyncingId] = useState(0);
           {showBuzon && buzon.week ? (
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="font-semibold">Notificaciones SUNAT:</span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden />
-                sin leer
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-300" aria-hidden />
-                leídas
-              </span>
               <span>
-                control diario lun–sáb, el día cierra a las {buzon.week.meta.cierre_hora} · leída después de su día cuenta como no leída · desde el{' '}
-                {shortDay(buzon.week.meta.control_desde)}/{buzon.week.meta.control_desde.slice(0, 4)}
+                la columna {weekIsCurrent ? '«Hoy»' : '«Estado»'} muestra el día en curso; el reloj abre el historial de la semana · control diario lun–sáb, el día cierra a las {buzon.week.meta.cierre_hora} ·
+                leída después de su día cuenta como no leída · desde el {shortDay(buzon.week.meta.control_desde)}/{buzon.week.meta.control_desde.slice(0, 4)}
               </span>
             </span>
           ) : null}
@@ -623,22 +616,14 @@ const [syncingId, setSyncingId] = useState(0);
                   </tr>
                   {sunatCols > 0 ? (
                     <tr className="bg-sky-50">
-                      {showBuzon
-                        ? dates.map((d, i) => (
-                            <th key={d} className={`${TH_DAY} ${d === today ? 'bg-primary-100 text-primary-800' : ''}`}>
-                              {DAY_NAMES[i]}
-                              <span className="block font-normal">{shortDay(d)}</span>
-                            </th>
-                          ))
-                        : null}
-                      {showBuzon ? (
-                        <th className={TH_DAY} title="Sin leer de semanas anteriores">
-                          Anteriores
+                      {showBuzon || sunatState ? (
+                        <th className={TH} title="Estado de las notificaciones de hoy; en una semana pasada, el resumen de sus días.">
+                          {weekIsCurrent ? 'Hoy' : 'Estado'}
                         </th>
                       ) : null}
-                      {sunatState ? (
-                        <th className={TH} title="El de hoy en la semana en curso; en una semana pasada, el resumen de sus días.">
-                          Estado
+                      {showBuzon ? (
+                        <th className={TH} title="Historial de la semana: cada día con sus notificaciones, su fecha de publicación y de lectura.">
+                          Historial
                         </th>
                       ) : null}
                       {showBuzon ? <th className={TH}>Buzón</th> : null}
@@ -663,8 +648,8 @@ const [syncingId, setSyncingId] = useState(0);
                     rows.map((row) => {
                       const notif = buzon.rows.get(row.company_id);
                       const sinDatos = !!notif && !notif.synced && !notif.antiguas && [...notif.days, notif.anteriores].every((d) => d.leidas + d.no_leidas === 0);
-                      const abrirDia = (title: string, day: BuzonModalData['day']) =>
-                        setBuzonModal({ companyId: row.company_id, company: row.business_name, title, day });
+                      const abrirHistorial = (n: NonNullable<typeof notif>) =>
+                        setBuzonModal({ companyId: row.company_id, company: row.business_name, row: n, dates, today });
                       return (
                       <tr key={row.company_id} className="group hover:bg-slate-50/80">
                         <td className={`${TD} font-mono bg-white group-hover:bg-slate-50`} style={frozenIdBodyCellStyle('code')}>
@@ -732,42 +717,46 @@ const [syncingId, setSyncingId] = useState(0);
                             {row.suspendida ? 'Suspendida' : row.no_corresponde ? 'No corresponde' : mailboxStatusLabel(row.summary_status)}
                           </span>
                         </td>
-                        {!showBuzon ? null : sinDatos ? (
-                          <td colSpan={buzonCols} className={`${TD_DAY} text-xs text-amber-700 whitespace-nowrap`}>
-                            {notif?.sync_error}
-                          </td>
-                        ) : (
-                          <>
-                            {dates.map((d, i) => (
-                              <td key={d} className={`${TD_DAY} ${d === today ? 'bg-primary-50/40' : ''}`}>
-                                {notif ? (
-                                  <BuzonDayCell day={notif.days[i]} onOpen={() => abrirDia(`Notificaciones del ${DAY_NAMES[i]} ${shortDay(d)}`, notif.days[i])} />
-                                ) : (
-                                  <span className="text-slate-300">…</span>
-                                )}
-                              </td>
-                            ))}
-                            <td className={TD_DAY}>
-                              {notif ? <BuzonDayCell day={notif.anteriores} onOpen={() => abrirDia('Sin leer de semanas anteriores', notif.anteriores)} /> : null}
-                              {notif && notif.antiguas > 0 ? (
-                                <span className="block text-2xs text-slate-400 whitespace-nowrap" title="Sin leer publicadas antes del inicio del control: no cuentan">
-                                  +{notif.antiguas} antiguas
-                                </span>
-                              ) : null}
-                              {notif?.last_sync_at ? (
-                                <span
-                                  className={`block text-2xs whitespace-nowrap ${notif.sync_error ? 'text-amber-700' : 'text-slate-400'}`}
-                                  title={notif.sync_error || `Sincronizado con SUNAT: ${formatDateTime(notif.last_sync_at)}`}
-                                >
-                                  al {formatDateTime(notif.last_sync_at).slice(0, 5)}
-                                </span>
-                              ) : null}
-                            </td>
-                          </>
-                        )}
-                        {sunatState ? (
+                        {showBuzon || sunatState ? (
                           <td className={TD}>
-                            {notif ? <BuzonEstado status={notif.estado} caption={dates.includes(today) ? 'hoy' : 'semana'} /> : <span className="text-slate-300">…</span>}
+                            {!notif ? (
+                              <span className="text-slate-300">…</span>
+                            ) : sinDatos ? (
+                              <span className="block max-w-[11rem] text-xs text-amber-700">{notif.sync_error}</span>
+                            ) : (
+                              <>
+                                <BuzonEstado
+                                  status={notif.estado}
+                                  day={todayIdx >= 0 ? notif.days[todayIdx] : undefined}
+                                  caption={todayIdx >= 0 ? 'hoy' : 'semana'}
+                                />
+                                {notif.last_sync_at ? (
+                                  <span
+                                    className={`block text-2xs whitespace-nowrap ${notif.sync_error ? 'text-amber-700' : 'text-slate-400'}`}
+                                    title={notif.sync_error || `Sincronizado con SUNAT: ${formatDateTime(notif.last_sync_at)}`}
+                                  >
+                                    sync. {formatDateTime(notif.last_sync_at).slice(0, 5)}
+                                  </span>
+                                ) : null}
+                              </>
+                            )}
+                          </td>
+                        ) : null}
+                        {showBuzon ? (
+                          <td className={TD}>
+                            {notif ? (
+                              <button
+                                type="button"
+                                onClick={() => abrirHistorial(notif)}
+                                title="Ver el historial de la semana: notificaciones de cada día, cuándo las publicó SUNAT y cuándo se leyeron"
+                                aria-label={`Historial de la semana: ${row.business_name}`}
+                                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+                              >
+                                <i className="far fa-clock text-xs" aria-hidden />
+                              </button>
+                            ) : (
+                              <span className="text-slate-300">…</span>
+                            )}
                           </td>
                         ) : null}
                         {showBuzon ? (
@@ -991,7 +980,7 @@ onUpload={(slotIndex, mailboxType, file) =>
       />
 
       <NotApplicableCarryOver activity="sunat_inbox" periodYm={periodYm} onApplied={() => void load()} />
-      {buzonModal ? <BuzonNotificationsModal modal={buzonModal} onClose={() => setBuzonModal(null)} buzonHref={buzonCompanyPath(workspace, buzonModal.companyId, { periodYm, weekStart })} /> : null}
+      {buzonModal ? <BuzonHistoryModal data={buzonModal} onClose={() => setBuzonModal(null)} buzonHref={buzonCompanyPath(workspace, buzonModal.companyId, { periodYm, weekStart })} /> : null}
 </div>
   );
 };

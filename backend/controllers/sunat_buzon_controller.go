@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"miappfiber/services"
 
@@ -105,6 +106,7 @@ func (ctrl *SunatBuzonController) GetAPI(c fiber.Ctx) error {
 		OnlyUnread: c.Query("no_leidas") == "1",
 		OnlyUrgent: c.Query("urgentes") == "1",
 		OnlyNew:    c.Query("nuevos") == "1",
+		OnlyToday:  c.Query("hoy") == "1",
 		Q:          c.Query("q"),
 		Page:       queryInt(c, "page", 1),
 		PerPage:    queryInt(c, "per_page", 25),
@@ -112,7 +114,7 @@ func (ctrl *SunatBuzonController) GetAPI(c fiber.Ctx) error {
 	if perr != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "No se pudo leer el buzón guardado."})
 	}
-	return c.JSON(fiber.Map{"state": ctrl.svc.State(id), "running": ctrl.svc.RunningCompany(), "messages": page, "etiquetas": services.BuzonEtiquetas})
+	return c.JSON(fiber.Map{"state": ctrl.svc.State(id), "running": ctrl.svc.RunningCompany(), "messages": page, "etiquetas": services.BuzonEtiquetas, "hoy": ctrl.svc.Today(id, time.Now())})
 }
 
 // SyncAPI POST /tools/buzon/:companyId/sync — entra a SUNAT con la clave guardada y actualiza el buzón guardado.
@@ -142,14 +144,3 @@ func (ctrl *SunatBuzonController) SyncAPI(c fiber.Ctx) error {
 	return c.Status(status).JSON(fiber.Map{"error": be.Message, "code": be.Code, "detail": be.Detail, "state": st})
 }
 
-// SeenAPI POST /tools/buzon/:companyId/seen — quita la marca "nuevo" de lo que el usuario ya revisó.
-func (ctrl *SunatBuzonController) SeenAPI(c fiber.Ctx) error {
-	id, _, ok, err := ctrl.company(c)
-	if !ok {
-		return err
-	}
-	if e := ctrl.svc.MarkSeen(id); e != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "No se pudo marcar como visto."})
-	}
-	return c.JSON(fiber.Map{"state": ctrl.svc.State(id)})
-}

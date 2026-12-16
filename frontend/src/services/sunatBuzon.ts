@@ -39,6 +39,12 @@ export interface BuzonMessage {
   urgente: boolean;
   destacado: boolean;
   es_nuevo: boolean;
+  /** Cuándo una sincronización vio por primera vez que se leyó (SUNAT no informa la hora). Vacío: ya estaba leído al registrarla. */
+  leido_detectado_at?: string;
+  /** Solo notificaciones que cuentan: el día en que había que leerla (AAAA-MM-DD). */
+  dia_control?: string;
+  /** leida_en_dia, leida_tarde (leída después de su día: no cuenta), sin_leer (su día ya cerró) o del_dia (todavía se puede leer hoy). */
+  resultado?: 'leida_en_dia' | 'leida_tarde' | 'sin_leer' | 'del_dia';
 }
 
 export interface BuzonPage {
@@ -54,6 +60,8 @@ export interface BuzonDetail {
   running: number;
   messages: BuzonPage;
   etiquetas: Record<string, string>;
+  /** Las notificaciones que le tocan leer hoy a la empresa. */
+  hoy?: { dia: string; total: number; sin_leer: number };
 }
 
 /** Las notificaciones de SUNAT sin leer de una empresa. */
@@ -84,6 +92,8 @@ export interface BuzonFilters {
   no_leidas?: boolean;
   urgentes?: boolean;
   nuevos?: boolean;
+  /** Solo las notificaciones que le tocan leer hoy. */
+  hoy?: boolean;
   q?: string;
   page?: number;
   per_page?: number;
@@ -133,6 +143,7 @@ export const sunatBuzonService = {
           no_leidas: f.no_leidas ? 1 : undefined,
           urgentes: f.urgentes ? 1 : undefined,
           nuevos: f.nuevos ? 1 : undefined,
+          hoy: f.hoy ? 1 : undefined,
           q: f.q?.trim() || undefined,
           page: f.page,
           per_page: f.per_page,
@@ -154,12 +165,4 @@ export const sunatBuzonService = {
     }
   },
 
-  async markSeen(companyId: number): Promise<BuzonSync | null> {
-    try {
-      const res = await client.post<{ state: BuzonSync | null }>(`/tools/buzon/${companyId}/seen`);
-      return res.data.state;
-    } catch (err) {
-      throw toError(err, 'No se pudo marcar como visto.');
-    }
-  },
 };

@@ -247,14 +247,89 @@ type BuzonFilter struct {
 	OnlyUnread bool
 	OnlyUrgent bool
 	OnlyNew    bool
+	OnlyToday  bool // notificaciones que le tocan leer hoy
 	Q          string
 	Page       int
 	PerPage    int
 }
 
+// BuzonMessageRow un mensaje guardado con lo que dice el control diario de él.
+type BuzonMessageRow struct {
+	models.SunatBuzonMessage
+	// DiaControl el día en que había que leerla (solo notificaciones que cuentan); Resultado: leida_en_dia, leida_tarde,
+	// sin_leer (su día ya cerró) o del_dia (todavía se puede leer hoy). Vacíos en mensajes y en lo anterior al control.
+	DiaControl string `json:"dia_control,omitempty"`
+	Resultado  string `json:"resultado,omitempty"`
+}
+
+const (
+	BuzonResLeidaEnDia = "leida_en_dia"
+	BuzonResLeidaTarde = "leida_tarde"
+	BuzonResSinLeer    = "sin_leer"
+	BuzonResDelDia     = "del_dia"
+)
+
+// buzonMessageResult el día de control y el resultado de una notificación.
+func buzonMessageResult(m models.SunatBuzonMessage, now time.Time) (dia, resultado string) {
+	if m.Tipo != 2 || m.FecPublica == nil || m.FecPublica.Before(BuzonControlDesde()) {
+		return "", ""
+	}
+	due := buzonDueDay(*m.FecPublica)
+	inDay := buzonNotif{read: m.Leido, readAt: m.LeidoDetectadoAt}.readInDay(due)
+	switch {
+	case m.Leido && inDay:
+		resultado = BuzonResLeidaEnDia
+	case m.Leido:
+		resultado = BuzonResLeidaTarde
+	case now.After(due.Add(buzonCierre)):
+		resultado = BuzonResSinLeer
+	default:
+		resultado = BuzonResDelDia
+	}
+	return due.Format("2006-01-02"), resultado
+}
+
+// buzonDayWindow las publicaciones que le tocan leer ese día: desde el cierre del día de trabajo anterior (que incluye el
+// domingo para el lunes) hasta su propio cierre. ok=false si ese día no se trabaja (domingo).
+func buzonDayWindow(day time.Time) (from, to time.Time, ok bool) {
+	day = buzonDate(day)
+	if day.Weekday() == time.Sunday {
+		return time.Time{}, time.Time{}, false
+	}
+	prev := day.AddDate(0, 0, -1)
+	if prev.Weekday() == time.Sunday {
+		prev = prev.AddDate(0, 0, -1)
+	}
+	return prev.Add(buzonCierre), day.Add(buzonCierre), true
+}
+
+// BuzonToday notificaciones que le tocan leer hoy a la empresa y cuántas siguen sin leer.
+type BuzonToday struct {
+	Dia     string `json:"dia"`
+	Total   int    `json:"total"`
+	SinLeer int    `json:"sin_leer"`
+}
+
+// Today lo de hoy de una empresa, según lo guardado.
+func (s *SunatBuzonService) Today(companyID uint, now time.Time) BuzonToday {
+	day := buzonDate(now)
+	out := BuzonToday{Dia: day.Format("2006-01-02")}
+	from, to, ok := buzonDayWindow(day)
+	if !ok {
+		return out
+	}
+	q := database.DB.Model(&models.SunatBuzonMessage{}).
+		Where("company_id = ? AND tipo = ? AND en_buzon = ? AND fec_publica >= ? AND fec_publica < ? AND fec_publica >= ?", companyID, 2, true, from, to, BuzonControlDesde())
+	var total, unread int64
+	q.Count(&total)
+	q.Where("leido = ?", false).Count(&unread)
+	out.Total, out.SinLeer = int(total), int(unread)
+	return out
+}
+
 // BuzonPage resultado paginado.
 type BuzonPage struct {
-	Rows    []models.SunatBuzonMessage `json:"rows"`
+	Rows    []BuzonMessageRow `json:"rows"`
 	Total   int64                      `json:"total"`
 	Page    int                        `json:"page"`
 	PerPage int                        `json:"per_page"`
@@ -284,6 +359,13 @@ func (s *SunatBuzonService) Messages(companyID uint, f BuzonFilter) (*BuzonPage,
 	if f.OnlyNew {
 		q = q.Where("es_nuevo = ?", true)
 	}
+	if f.OnlyToday {
+		if from, to, ok := buzonDayWindow(time.Now()); ok {
+			q = q.Where("tipo = ? AND fec_publica >= ? AND fec_publica < ? AND fec_publica >= ?", 2, from, to, BuzonControlDesde())
+		} else {
+			q = q.Where("1 = 0")
+		}
+	}
 	if t := strings.TrimSpace(f.Q); t != "" {
 		q = q.Where("asunto LIKE ?", "%"+t+"%")
 	}
@@ -291,19 +373,17 @@ func (s *SunatBuzonService) Messages(companyID uint, f BuzonFilter) (*BuzonPage,
 	if err := q.Count(&total).Error; err != nil {
 		return nil, err
 	}
-	var rows []models.SunatBuzonMessage
-	if err := q.Order("fec_publica DESC, cod_mensaje DESC").Limit(f.PerPage).Offset((f.Page - 1) * f.PerPage).Find(&rows).Error; err != nil {
+	var msgs []models.SunatBuzonMessage
+	if err := q.Order("fec_publica DESC, cod_mensaje DESC").Limit(f.PerPage).Offset((f.Page - 1) * f.PerPage).Find(&msgs).Error; err != nil {
 		return nil, err
 	}
-	return &BuzonPage{Rows: rows, Total: total, Page: f.Page, PerPage: f.PerPage}, nil
-}
-
-// MarkSeen quita la marca "nuevo" de lo ya visto por el usuario.
-func (s *SunatBuzonService) MarkSeen(companyID uint) error {
-	if err := database.DB.Model(&models.SunatBuzonMessage{}).Where("company_id = ? AND es_nuevo = ?", companyID, true).Update("es_nuevo", false).Error; err != nil {
-		return err
+	now := time.Now()
+	rows := make([]BuzonMessageRow, 0, len(msgs))
+	for _, m := range msgs {
+		dia, res := buzonMessageResult(m, now)
+		rows = append(rows, BuzonMessageRow{SunatBuzonMessage: m, DiaControl: dia, Resultado: res})
 	}
-	return database.DB.Model(&models.SunatBuzonSync{}).Where("company_id = ?", companyID).Update("nuevos", 0).Error
+	return &BuzonPage{Rows: rows, Total: total, Page: f.Page, PerPage: f.PerPage}, nil
 }
 
 // ───────────────────────────── Sincronización ─────────────────────────────
@@ -476,6 +556,8 @@ func (s *SunatBuzonService) persist(st *models.SunatBuzonSync, items []buzonItem
 				cur.LeidoDetectadoAt = &now
 			}
 			cur.Tipo, cur.Leido, cur.Urgente, cur.Destacado, cur.Adjuntos = it.tipo, leido, urg, dest, adj
+			// «Nuevo» es lo que apareció en la última sincronización: lo ya conocido deja de serlo solo (no hay botón de «visto»).
+			cur.EsNuevo = false
 			cur.EnBuzon, cur.LastSeenAt, cur.Raw = true, now, it.raw
 			if err := tx.Save(cur).Error; err != nil {
 				tx.Rollback()

@@ -18,6 +18,14 @@ import { useTask, useTaskSettled } from '../../../utils/useLongTasks';
 
 const PER_PAGE = 25;
 
+/** Resultado de una notificación en el control diario. «Leída tarde» no cuenta: ese día quedó sin leer. */
+const RESULTADO = {
+  leida_en_dia: { label: 'Leída en su día', cls: 'bg-emerald-100 text-emerald-800' },
+  leida_tarde: { label: 'Leída tarde', cls: 'bg-red-100 text-red-800' },
+  sin_leer: { label: 'Sin leer', cls: 'bg-red-100 text-red-800' },
+  del_dia: { label: 'Por leer hoy', cls: 'bg-orange-50 text-orange-800 ring-1 ring-orange-300' },
+} as const;
+
 function BuzonError({ error }: { error: BuzonApiError }) {
   const [detail, setDetail] = useState(false);
   const fixCreds = error.code === 'credenciales_rechazadas' || error.code === 'sin_clave';
@@ -152,17 +160,6 @@ export const BuzonCompanyView = ({ companyId, initialTipo = 2, initialNoLeidas =
     void load();
   });
 
-  const markSeen = async () => {
-    try {
-      await sunatBuzonService.markSeen(companyId);
-      void notify.success('Novedades marcadas como vistas');
-      await load();
-      emitBuzonUpdated();
-    } catch (e) {
-      setListError(e as BuzonApiError);
-    }
-  };
-
   const setFilter = (patch: Partial<BuzonFilters>) => setFilters((f) => ({ ...f, ...patch, page: 1 }));
 
   if (!Number.isFinite(companyId) || companyId <= 0) {
@@ -212,6 +209,7 @@ export const BuzonCompanyView = ({ companyId, initialTipo = 2, initialNoLeidas =
             ['Notificaciones', state?.notificaciones],
             ['Mensajes', state?.mensajes],
             ['Notif. sin leer', state?.notif_no_leidas],
+            ['Sin leer de hoy', detail?.hoy?.sin_leer],
             ['Urgentes sin leer', state?.urgentes],
             ['Nuevas', state?.nuevos],
           ].map(([label, v]) => (
@@ -292,15 +290,7 @@ export const BuzonCompanyView = ({ companyId, initialTipo = 2, initialNoLeidas =
       {detail && !neverSynced ? (
         <Card
           title="Buzón guardado"
-          subtitle="Es lo que había en SUNAT al sincronizar. No se abre ningún mensaje, así que no se marcan como leídos en SUNAT."
-          actions={
-            (state?.nuevos ?? 0) > 0 ? (
-              <Button variant="secondary" className="!py-1.5 text-xs" onClick={() => void markSeen()}>
-                <i className="fas fa-check-double mr-1.5" aria-hidden />
-                Marcar nuevas como vistas
-              </Button>
-            ) : undefined
-          }
+          subtitle="Es lo que había en SUNAT al sincronizar. Una notificación solo figura como leída cuando una sincronización la ve leída en SUNAT; aquí no se marca nada."
         >
           <div className="mb-3 flex flex-wrap items-end gap-3">
             <div className="inline-flex overflow-hidden rounded-lg border border-slate-300" role="group" aria-label="Tipo">
@@ -340,6 +330,7 @@ export const BuzonCompanyView = ({ companyId, initialTipo = 2, initialNoLeidas =
                 ['no_leidas', 'No leídas'],
                 ['urgentes', 'Urgentes'],
                 ['nuevos', 'Nuevas'],
+                ['hoy', 'Le tocan hoy'],
               ] as const
             ).map(([key, label]) => (
               <label key={key} className="flex items-center gap-1.5 pb-1.5 text-sm text-slate-700">
@@ -366,8 +357,17 @@ export const BuzonCompanyView = ({ companyId, initialTipo = 2, initialNoLeidas =
             <table className="min-w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="bg-slate-50 text-slate-500 uppercase">
-                  {['Publicada', 'Tipo', 'Asunto', 'Etiqueta', 'Adj.', 'Estado'].map((h) => (
-                    <th key={h} className="whitespace-nowrap border-b border-slate-200 px-2 py-1.5 font-semibold">
+                  {[
+                    ['Publicada', 'Fecha en que SUNAT publicó el mensaje.'],
+                    ['Tipo', ''],
+                    ['Asunto', ''],
+                    ['Etiqueta', ''],
+                    ['Adj.', ''],
+                    ['Le tocaba', 'Día en que había que leerla: el de su publicación; si salió después de las 18:00 o en domingo, el siguiente día de trabajo.'],
+                    ['Leída el', 'Cuándo una sincronización vio que se leyó (SUNAT no informa la hora exacta de la lectura).'],
+                    ['Resultado', ''],
+                  ].map(([h, hint]) => (
+                    <th key={h} title={hint || undefined} className="whitespace-nowrap border-b border-slate-200 px-2 py-1.5 font-semibold">
                       {h}
                     </th>
                   ))}
@@ -394,14 +394,19 @@ export const BuzonCompanyView = ({ companyId, initialTipo = 2, initialNoLeidas =
                       )}
                     </td>
                     <td className="px-2 py-2 text-center">{m.adjuntos > 0 ? <i className="fas fa-paperclip text-slate-500" title={`${m.adjuntos} adjunto(s)`} /> : ''}</td>
+                    <td className="whitespace-nowrap px-2 py-2 text-slate-600">{m.dia_control ? `${m.dia_control.slice(8, 10)}/${m.dia_control.slice(5, 7)}` : '—'}</td>
+                    <td className="whitespace-nowrap px-2 py-2 text-slate-600">{m.leido ? (m.leido_detectado_at ? fmtDateTime(m.leido_detectado_at) : 'Ya estaba leída') : '—'}</td>
                     <td className="whitespace-nowrap px-2 py-2">
-                      <span className={`rounded-full px-2 py-0.5 font-medium ${m.leido ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-700'}`}>{m.leido ? 'Leído' : 'No leído'}</span>
+                      {(() => {
+                        const r = m.resultado ? RESULTADO[m.resultado] : { label: m.leido ? 'Leído' : 'No leído', cls: m.leido ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-700' };
+                        return <span className={`rounded-full px-2 py-0.5 font-medium ${r.cls}`}>{r.label}</span>;
+                      })()}
                     </td>
                   </tr>
                 ))}
                 {detail.messages.rows.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-2 py-8 text-center text-slate-500">
+                    <td colSpan={8} className="px-2 py-8 text-center text-slate-500">
                       Nada coincide con los filtros.
                     </td>
                   </tr>

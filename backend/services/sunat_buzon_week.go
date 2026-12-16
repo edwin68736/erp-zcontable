@@ -1,6 +1,8 @@
 package services
 
 import (
+	"encoding/json"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"miappfiber/models"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SUNAT en Buzón SOL se mide con las notificaciones sincronizadas (ya no con capturas): alimenta la tabla, el cumplimiento, los
@@ -24,6 +27,7 @@ import (
 //   - Solo cuentan las publicadas desde BUZON_CONTROL_DESDE; las anteriores se muestran aparte.
 //   - SUNAT no dice cuándo se leyó: vale la hora en que una sincronización lo detectó. La sincronización de la madrugada
 //     (antes de las 7:00) cierra el día anterior, porque de noche nadie lee.
+//   - Un día cerrado se guarda como foto (SunatBuzonDayLog) y ya no se recalcula: el historial no cambia después.
 
 const (
 	BuzonCorteProgramado   = "programado"    // día por venir sin nada que atender
@@ -188,7 +192,9 @@ type BuzonWeekItem struct {
 	// LeidoEnDia leída dentro del día que le tocaba; LeidoAt cuándo la detectó una sincronización (nil si no se sabe).
 	LeidoEnDia bool       `json:"leido_en_dia"`
 	LeidoAt    *time.Time `json:"leido_at,omitempty"`
-	Urgente    bool       `json:"urgente"`
+	// YaLeida estaba leída cuando se empezó a registrar la empresa: no se sabe cuándo se leyó.
+	YaLeida bool `json:"ya_leida,omitempty"`
+	Urgente bool `json:"urgente"`
 }
 
 type BuzonWeekDay struct {
@@ -242,7 +248,7 @@ func (d *BuzonWeekDay) add(m models.SunatBuzonMessage, due time.Time) {
 	if len(d.Items) < buzonWeekItemsMax {
 		d.Items = append(d.Items, BuzonWeekItem{
 			Asunto: m.Asunto, Fecha: m.FecPublica, Etiqueta: BuzonEtiquetas[m.CodEtiqueta],
-			Leido: m.Leido, LeidoEnDia: inDay, LeidoAt: m.LeidoDetectadoAt, Urgente: m.Urgente,
+			Leido: m.Leido, LeidoEnDia: inDay, LeidoAt: m.LeidoDetectadoAt, YaLeida: m.Leido && m.LeidoDetectadoAt == nil, Urgente: m.Urgente,
 		})
 	}
 }
@@ -298,9 +304,20 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 	}
 
 	exempt := buzonExempt(ids, dates[:])
+	logs := loadBuzonDayLogs(ids, dates[:])
+	var newLogs []models.SunatBuzonDayLog
 	for _, id := range ids {
 		row := BuzonWeekRow{CompanyID: id}
 		row.Synced, row.SyncError, row.LastSyncAt = data.sync(id)
+
+		// Los días ya cerrados salen de su foto guardada, no de lo que hoy diga el buzón.
+		var logged [buzonWeekDays]*models.SunatBuzonDayLog
+		for i, day := range dates {
+			if lg, ok := logs[id][day.Format("2006-01-02")]; ok && !exempt[day.Format("2006-01")][id] && !day.Before(desde) {
+				lg := lg
+				logged[i] = &lg
+			}
+		}
 
 		for _, m := range data.msgs[id] {
 			if m.FecPublica == nil {
@@ -310,7 +327,9 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 			due := buzonDueDay(pub)
 			switch i := buzonDayIndex(weekStart, due); {
 			case i >= 0 && due.Weekday() != time.Sunday:
-				row.Days[i].add(m, due)
+				if logged[i] == nil {
+					row.Days[i].add(m, due)
+				}
 			case due.Before(weekStart) && !m.Leido && !pub.Before(desde):
 				row.Anteriores.add(m, due)
 			case pub.Before(desde) && !m.Leido:
@@ -322,15 +341,81 @@ func (s *SunatBuzonService) WeekNotifications(p BuzonWeekParams, now time.Time) 
 		var states [buzonWeekDays]string
 		for i, day := range dates {
 			state := BuzonCorteNoAplica
-			if !exempt[day.Format("2006-01")][id] && !day.Before(desde) {
+			switch {
+			case logged[i] != nil:
+				state = logged[i].Estado
+				row.Days[i] = dayFromLog(*logged[i])
+			case !exempt[day.Format("2006-01")][id] && !day.Before(desde):
 				state = evaluateBuzonDay(now, day, counted, row.Synced, row.LastSyncAt)
+				if buzonDayFinal(now, day, state, row.LastSyncAt) {
+					newLogs = append(newLogs, dayToLog(id, day, state, row.Days[i], row.LastSyncAt, now))
+				}
 			}
 			row.Days[i].Estado, states[i] = state, state
 		}
 		row.Estado = buzonWeekEstado(states, weekStart, now)
 		res.Data = append(res.Data, row)
 	}
+	saveBuzonDayLogs(newLogs)
 	return res, nil
+}
+
+// buzonDayFinal si el día ya no puede cambiar: cerró (18:00 más la gracia de la madrugada) y una sincronización posterior al
+// cierre confirmó cómo quedó.
+func buzonDayFinal(now, day time.Time, estado string, lastSuccess *time.Time) bool {
+	switch estado {
+	case BuzonCorteCumplido, BuzonCorteVencido, BuzonCorteSinNovedades:
+	default:
+		return false
+	}
+	return now.After(day.Add(buzonCierre+buzonGraciaCierre)) && lastSuccess != nil && !lastSuccess.Before(day.Add(buzonCierre))
+}
+
+func dayToLog(companyID uint, day time.Time, estado string, d BuzonWeekDay, lastSync *time.Time, now time.Time) models.SunatBuzonDayLog {
+	items, _ := json.Marshal(d.Items)
+	return models.SunatBuzonDayLog{
+		CompanyID: companyID, Day: day.Format("2006-01-02"), Estado: estado,
+		Leidas: d.Leidas, NoLeidas: d.NoLeidas, Items: string(items), LastSync: lastSync, ClosedAt: now,
+	}
+}
+
+func dayFromLog(lg models.SunatBuzonDayLog) BuzonWeekDay {
+	d := BuzonWeekDay{Leidas: lg.Leidas, NoLeidas: lg.NoLeidas, Estado: lg.Estado}
+	if lg.Items != "" {
+		_ = json.Unmarshal([]byte(lg.Items), &d.Items)
+	}
+	return d
+}
+
+// loadBuzonDayLogs las fotos de los días pedidos: empresa → día (AAAA-MM-DD).
+func loadBuzonDayLogs(ids []uint, days []time.Time) map[uint]map[string]models.SunatBuzonDayLog {
+	out := map[uint]map[string]models.SunatBuzonDayLog{}
+	keys := make([]string, 0, len(days))
+	for _, d := range days {
+		keys = append(keys, d.Format("2006-01-02"))
+	}
+	var rows []models.SunatBuzonDayLog
+	if err := database.DB.Where("company_id IN ? AND day IN ?", ids, keys).Find(&rows).Error; err != nil {
+		log.Printf("buzón: no se pudieron leer las fotos de días cerrados: %v", err)
+		return out
+	}
+	for _, r := range rows {
+		if out[r.CompanyID] == nil {
+			out[r.CompanyID] = map[string]models.SunatBuzonDayLog{}
+		}
+		out[r.CompanyID][r.Day] = r
+	}
+	return out
+}
+
+// saveBuzonDayLogs guarda las fotos de los días que acaban de quedar cerrados. Si otra consulta ya la guardó, no se pisa.
+func saveBuzonDayLogs(logs []models.SunatBuzonDayLog) {
+	if len(logs) == 0 {
+		return
+	}
+	if err := database.DB.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&logs, 200).Error; err != nil {
+		log.Printf("buzón: no se pudieron guardar las fotos de días cerrados: %v", err)
+	}
 }
 
 // buzonExempt empresas suspendidas o marcadas «no corresponde», por periodo de los días dados.
