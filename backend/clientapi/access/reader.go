@@ -24,6 +24,11 @@ type Reader interface {
 	Unlink(accountID, companyID uint) (bool, error)
 	RevokeSessions(accountID uint, reason string, now time.Time) error
 	SetActive(accountID uint, active bool) error
+	SearchAccounts(escapedQuery string, page, perPage int) ([]searchRow, int, error)
+	StudioCompaniesOf(accountIDs []uint) (map[uint][]CompanyDTO, error)
+	ActiveLinks(companyID uint, accountIDs []uint) (map[uint]bool, error)
+	Devices(accountID uint, now time.Time) ([]deviceRow, error)
+	RevokeDevice(accountID, deviceID uint, now time.Time) (bool, error)
 	Log(row store.ClientAccessLog) error
 }
 
@@ -176,3 +181,114 @@ func (r *gormReader) SetActive(accountID uint, active bool) error {
 }
 
 func (r *gormReader) Log(row store.ClientAccessLog) error { return r.db.Create(&row).Error }
+
+type searchRow struct {
+	ID       uint
+	Username string
+	Name     string
+	Active   bool
+}
+
+// SearchAccounts cuentas no eliminadas cuyo usuario o nombre contiene el texto (ya en minúsculas y con los comodines escapados).
+// Solo lee las columnas que el buscador muestra: el hash de la contraseña ni se carga.
+func (r *gormReader) SearchAccounts(escapedQuery string, page, perPage int) ([]searchRow, int, error) {
+	base := r.db.Model(&store.ClientAccount{})
+	if escapedQuery != "" {
+		like := "%" + escapedQuery + "%"
+		base = base.Where("(LOWER(username) LIKE ? ESCAPE '!' OR LOWER(name) LIKE ? ESCAPE '!')", like, like)
+	}
+	var total int64
+	if err := base.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var rows []searchRow
+	err := base.Session(&gorm.Session{}).Select("id, username, name, active").Order("username ASC, id ASC").
+		Limit(perPage).Offset((page - 1) * perPage).Scan(&rows).Error
+	return rows, int(total), err
+}
+
+// StudioCompaniesOf empresas del estudio (no eliminadas) vinculadas a cada cuenta, con el estado de cada vínculo.
+func (r *gormReader) StudioCompaniesOf(accountIDs []uint) (map[uint][]CompanyDTO, error) {
+	out := map[uint][]CompanyDTO{}
+	if len(accountIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		AccountID    uint
+		ID           uint
+		RUC          string `gorm:"column:ruc"`
+		BusinessName string
+		Active       bool
+	}
+	err := r.db.Table("client_account_companies AS l").
+		Select("l.client_account_id AS account_id, co.id AS id, co.ruc AS ruc, co.business_name AS business_name, l.active AS active").
+		Joins("JOIN companies AS co ON co.id = l.company_id").
+		Where("l.client_account_id IN ? AND co.deleted_at IS NULL AND co.client_type = ?", accountIDs, "estudio").
+		Order("co.business_name ASC").Scan(&rows).Error
+	for _, c := range rows {
+		out[c.AccountID] = append(out[c.AccountID], CompanyDTO{ID: c.ID, RUC: c.RUC, BusinessName: c.BusinessName, Active: c.Active})
+	}
+	return out, err
+}
+
+// ActiveLinks cuáles de las cuentas tienen un vínculo ACTIVO con la empresa.
+func (r *gormReader) ActiveLinks(companyID uint, accountIDs []uint) (map[uint]bool, error) {
+	out := map[uint]bool{}
+	if len(accountIDs) == 0 {
+		return out, nil
+	}
+	var ids []uint
+	err := r.db.Model(&store.ClientAccountCompany{}).
+		Where("company_id = ? AND active = ? AND client_account_id IN ?", companyID, true, accountIDs).
+		Pluck("client_account_id", &ids).Error
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, err
+}
+
+type deviceRow struct {
+	ID             uint
+	Platform       string
+	AppVersion     string
+	OSVersion      string
+	Label          string
+	FirstSeenAt    time.Time
+	LastSeenAt     time.Time
+	RevokedAt      *time.Time
+	ActiveSessions int
+}
+
+// Devices dispositivos de la cuenta con sus sesiones vigentes.
+func (r *gormReader) Devices(accountID uint, now time.Time) ([]deviceRow, error) {
+	var rows []deviceRow
+	err := r.db.Table("client_devices AS d").
+		Select("d.id AS id, d.platform AS platform, d.app_version AS app_version, d.os_version AS os_version, d.label AS label, "+
+			"d.first_seen_at AS first_seen_at, d.last_seen_at AS last_seen_at, d.revoked_at AS revoked_at, "+
+			"(SELECT COUNT(*) FROM client_sessions s WHERE s.device_id = d.id AND s.client_account_id = d.client_account_id "+
+			"AND s.revoked_at IS NULL AND s.expires_at > ?) AS active_sessions", now).
+		Where("d.client_account_id = ?", accountID).Order("d.last_seen_at DESC, d.id DESC").Scan(&rows).Error
+	return rows, err
+}
+
+// RevokeDevice marca el dispositivo (si aún no lo estaba) y cierra sus sesiones abiertas. found=false si el dispositivo no existe
+// o es de otra cuenta.
+func (r *gormReader) RevokeDevice(accountID, deviceID uint, now time.Time) (bool, error) {
+	found := false
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var d store.ClientDevice
+		ok, err := kernel.Take(tx.Where("id = ? AND client_account_id = ?", deviceID, accountID), &d)
+		if err != nil || !ok {
+			return err
+		}
+		found = true
+		if d.RevokedAt == nil {
+			if err := tx.Model(&store.ClientDevice{}).Where("id = ?", d.ID).Update("revoked_at", now).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&store.ClientSession{}).Where("device_id = ? AND client_account_id = ? AND revoked_at IS NULL", d.ID, accountID).
+			Updates(map[string]any{"revoked_at": now, "revoked_reason": "device_revoked"}).Error
+	})
+	return found, err
+}

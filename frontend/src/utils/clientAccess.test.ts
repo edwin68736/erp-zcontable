@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ACCOUNT_SEARCH_MAX,
   accessStatus,
+  announcementAuthor,
   announcementResultText,
   clientApiErrorCode,
   clientApiErrorMessage,
   companiesLabel,
+  deviceName,
+  deviceSoftware,
+  deviceStatus,
+  eligibleStaffLabel,
   groupDigits,
+  linkAvailability,
+  linkedCompaniesText,
+  normalizeSearchQuery,
   normalizeUsername,
+  snippet,
   validateAnnouncement,
   validateCreateAccess,
   validateImageFile,
@@ -181,5 +191,75 @@ describe('comunicados', () => {
     expect(announcementResultText({ created: 1, skipped: 2 })).toMatchObject({ title: 'Comunicado publicado en 1 empresa', partial: false });
     expect(announcementResultText({ created: 1, skipped: 2 }).text).toMatch(/2 empresas/);
     expect(announcementResultText({ created: 0, skipped: 4 })).toMatchObject({ title: 'Comunicado ya publicado', partial: true });
+  });
+});
+
+describe("vincular un usuario existente", () => {
+  it("recorta el texto buscado y respeta el tope del servidor", () => {
+    expect(normalizeSearchQuery("  Maria  ")).toBe("Maria");
+    expect([...normalizeSearchQuery("a".repeat(ACCOUNT_SEARCH_MAX + 20))]).toHaveLength(ACCOUNT_SEARCH_MAX);
+    expect(normalizeSearchQuery("   ")).toBe("");
+  });
+
+  it("resume las empresas activas de la cuenta", () => {
+    const co = (business_name: string, active = true) => ({ business_name, active });
+    expect(linkedCompaniesText([])).toBe("Sin empresas activas");
+    expect(linkedCompaniesText([co("Uno", false)])).toBe("Sin empresas activas");
+    expect(linkedCompaniesText([co("Uno"), co("Dos")])).toBe("Uno, Dos");
+    expect(linkedCompaniesText([co("Uno"), co("Dos"), co("Tres", false), co("Cuatro"), co("Cinco")])).toBe("Uno, Dos y 2 más");
+  });
+
+  it("no deja vincular a quien ya tiene acceso y avisa si la cuenta está desactivada", () => {
+    expect(linkAvailability({ active: true, linked_to_company: true })).toEqual({ canLink: false, reason: "Ya tiene acceso a esta empresa" });
+    expect(linkAvailability({ active: true, linked_to_company: false })).toEqual({ canLink: true, reason: "" });
+    expect(linkAvailability({ active: true })).toEqual({ canLink: true, reason: "" });
+    const off = linkAvailability({ active: false, linked_to_company: false });
+    expect(off.canLink).toBe(true);
+    expect(off.reason).toMatch(/desactivada/);
+  });
+});
+
+describe("dispositivos de una cuenta", () => {
+  it("usa la etiqueta o, si falta, la plataforma", () => {
+    expect(deviceName({ label: " Pixel 7 ", platform: "android" })).toBe("Pixel 7");
+    expect(deviceName({ label: "", platform: "android" })).toBe("Teléfono android");
+    expect(deviceName({ label: " ", platform: "" })).toBe("Teléfono sin nombre");
+  });
+
+  it("describe el software y omite lo que no vino", () => {
+    expect(deviceSoftware({ platform: "android", os_version: "14", app_version: "1.2.0" })).toBe("Android 14 · app 1.2.0");
+    expect(deviceSoftware({ platform: "Android", os_version: "", app_version: "1.2.0" })).toBe("Android · app 1.2.0");
+    expect(deviceSoftware({ platform: "ios", os_version: "17", app_version: "" })).toBe("ios 17");
+    expect(deviceSoftware({ platform: "", os_version: "", app_version: "" })).toBe("—");
+  });
+
+  it("el estado manda: revocado no se vuelve a revocar", () => {
+    expect(deviceStatus({ revoked: true, active_sessions: 3 })).toEqual({ label: "Revocado", tone: "red", canRevoke: false });
+    expect(deviceStatus({ revoked: false, active_sessions: 1 })).toEqual({ label: "1 sesión abierta", tone: "emerald", canRevoke: true });
+    expect(deviceStatus({ revoked: false, active_sessions: 2 }).label).toBe("2 sesiones abiertas");
+    expect(deviceStatus({ revoked: false, active_sessions: 0 })).toEqual({ label: "Sin sesión abierta", tone: "slate", canRevoke: true });
+  });
+});
+
+describe("historial de comunicados y equipo", () => {
+  it("indica el autor o que es anterior al historial", () => {
+    expect(announcementAuthor("Lucía")).toBe("Lucía");
+    expect(announcementAuthor("  ")).toMatch(/anterior al historial/);
+  });
+
+  it("resume textos largos sin cortar palabras ni dejar espacios sueltos", () => {
+    expect(snippet("  Hola   mundo \n ")).toBe("Hola mundo");
+    const long = "El estudio no atenderá el feriado largo de fin de año por cierre de planilla";
+    const s = snippet(long, 40);
+    expect(s.endsWith("…")).toBe(true);
+    expect(s.length).toBeLessThanOrEqual(41);
+    expect(long.startsWith(s.slice(0, -1))).toBe(true);
+    expect(long.slice(s.length - 1, s.length - 1 + 1)).toBe(" ");
+    expect(snippet("x".repeat(300), 50)).toBe(`${"x".repeat(50)}…`);
+  });
+
+  it("etiqueta a la persona elegible con su rol", () => {
+    expect(eligibleStaffLabel({ name: "Ana Pérez", role: "Contador" })).toBe("Ana Pérez — Contador");
+    expect(eligibleStaffLabel({ name: "Ana Pérez", role: " " })).toBe("Ana Pérez");
   });
 });

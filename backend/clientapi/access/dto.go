@@ -57,3 +57,29 @@ type CredentialsDTO struct {
 	TempPasswordExpiresAt time.Time  `json:"temp_password_expires_at"`
 	Notice                string     `json:"notice"`
 }
+
+// SearchDTO cuenta en el buscador para vincularla a otra empresa. Solo lo necesario para reconocer a la persona: sin hash,
+// teléfono, sesiones ni bitácora. Companies son empresas del estudio (id, RUC y razón social).
+type SearchDTO struct {
+	ID        uint         `json:"id"`
+	Username  string       `json:"username"`
+	Name      string       `json:"name"`
+	Active    bool         `json:"active"`
+	Companies []CompanyDTO `json:"companies"`
+	// LinkedToCompany solo viene si la búsqueda indicó company_id: ya tiene acceso ACTIVO a esa empresa.
+	LinkedToCompany *bool `json:"linked_to_company,omitempty"`
+}
+
+// DeviceDTO un teléfono que ingresó con la cuenta. No incluye el identificador interno del dispositivo, ni IP ni agente.
+type DeviceDTO struct {
+	ID             uint       `json:"id"`
+	Platform       string     `json:"platform"`
+	AppVersion     string     `json:"app_version"`
+	OSVersion      string     `json:"os_version"`
+	Label          string     `json:"label"`
+	FirstSeenAt    time.Time  `json:"first_seen_at"`
+	LastSeenAt     time.Time  `json:"last_seen_at"`
+	Revoked        bool       `json:"revoked"`
+	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
+	ActiveSessions int        `json:"active_sessions"`
+}

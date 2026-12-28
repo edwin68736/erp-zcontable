@@ -84,4 +84,24 @@ type AnnouncementRequest struct {
 type AnnouncementResult struct {
 	Created int `json:"created"`
 	Skipped int `json:"skipped"`
+	// AnnouncementID el comunicado creado (con él se retira); ausente si no se creó ningún aviso.
+	AnnouncementID *uint `json:"announcement_id,omitempty"`
+}
+
+// AnnouncementDTO un comunicado publicado, para el historial del personal.
+type AnnouncementDTO struct {
+	ID           uint      `json:"id"`
+	Title        string    `json:"title"`
+	Body         string    `json:"body"`
+	CreatedAt    time.Time `json:"created_at"`
+	CompanyCount int       `json:"company_count"`
+	// PublishedBy nombre del usuario del ERP que lo publicó; vacío en los comunicados anteriores al historial.
+	PublishedBy string `json:"published_by"`
+}
+
+// EligibleStaffDTO persona del personal que puede figurar como contadora o asistente. Sin correo, teléfono ni datos sensibles.
+type EligibleStaffDTO struct {
+	ID   uint   `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"` // nombres de sus roles, separados por coma
 }

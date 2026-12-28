@@ -12,7 +12,9 @@ import {
   validateCreateAccess,
 } from '../../utils/clientAccess';
 import CompanyPicker, { type PickedCompany } from './CompanyPicker';
+import DevicesDialog from './DevicesDialog';
 import DialogShell from './DialogShell';
+import LinkExistingDialog from './LinkExistingDialog';
 import TempPasswordDialog, { type TempPasswordInfo } from './TempPasswordDialog';
 
 const TONE: Record<'slate' | 'red' | 'amber' | 'sky' | 'emerald', string> = {
@@ -40,6 +42,9 @@ const ClientAccessPanel = ({ companyId, companyName }: Props) => {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [linking, setLinking] = useState<ClientAccessAccount | null>(null);
+  /** Búsqueda «Vincular usuario existente»: null = cerrada; el texto es con lo que se abre. */
+  const [linkingExisting, setLinkingExisting] = useState<string | null>(null);
+  const [devicesOf, setDevicesOf] = useState<ClientAccessAccount | null>(null);
   const [credentials, setCredentials] = useState<TempPasswordInfo | null>(null);
 
   const load = useCallback(async () => {
@@ -143,6 +148,7 @@ const ClientAccessPanel = ({ companyId, companyName }: Props) => {
     const items: TableRowMoreMenuItem[] = [];
     if (a.locked) items.push({ type: 'button', label: 'Desbloquear', icon: 'fas fa-lock-open w-4', onClick: () => void unlock(a) });
     items.push({ type: 'button', label: 'Vincular a otra empresa', icon: 'fas fa-link w-4', onClick: () => setLinking(a) });
+    items.push({ type: 'button', label: 'Dispositivos', icon: 'fas fa-mobile-screen w-4', onClick: () => setDevicesOf(a) });
     if (a.active_sessions > 0) items.push({ type: 'button', label: 'Cerrar sesiones', icon: 'fas fa-right-from-bracket w-4', onClick: () => void revokeSessions(a) });
     if (a.active) items.push({ type: 'button', label: 'Desactivar cuenta', icon: 'fas fa-user-slash w-4', danger: true, onClick: () => void deactivate(a) });
     else items.push({ type: 'button', label: 'Activar', icon: 'fas fa-user-check w-4', onClick: () => void reactivate(a) });
@@ -155,15 +161,24 @@ const ClientAccessPanel = ({ companyId, companyName }: Props) => {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <p className="m-0 max-w-2xl text-sm text-slate-600">
           Personas de <strong>{companyName}</strong> que ingresan a la app «ZContable Clientes». El estudio les entrega un usuario y una clave temporal por
-          WhatsApp; al ingresar, la app les pide crear su propia contraseña. Un mismo usuario puede tener varias empresas.
+          WhatsApp; al ingresar, la app les pide crear su propia contraseña. Un mismo usuario puede tener varias empresas: si la persona ya usa la app en otra, use «Vincular usuario existente» en lugar de crear otro usuario.
         </p>
-        <button
-          type="button"
-          onClick={() => setCreating(true)}
-          className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-primary-700 sm:w-auto"
-        >
-          <i className="fas fa-user-plus text-xs" /> Crear acceso
-        </button>
+        <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row">
+          <button
+            type="button"
+            onClick={() => setLinkingExisting('')}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 sm:w-auto"
+          >
+            <i className="fas fa-link text-xs" /> Vincular usuario existente
+          </button>
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-primary-700 sm:w-auto"
+          >
+            <i className="fas fa-user-plus text-xs" /> Crear acceso
+          </button>
+        </div>
       </div>
 
       {loadError ? (
@@ -246,6 +261,10 @@ const ClientAccessPanel = ({ companyId, companyName }: Props) => {
           companyId={companyId}
           companyName={companyName}
           onClose={() => setCreating(false)}
+          onFindExisting={(username) => {
+            setCreating(false);
+            setLinkingExisting(username);
+          }}
           onCreated={(c) => {
             setCreating(false);
             showCredentials('created', c.account, c.temporary_password, c.temp_password_expires_at);
@@ -266,6 +285,21 @@ const ClientAccessPanel = ({ companyId, companyName }: Props) => {
         />
       ) : null}
 
+      {linkingExisting !== null ? (
+        <LinkExistingDialog
+          companyId={companyId}
+          companyName={companyName}
+          initialQuery={linkingExisting}
+          onClose={() => setLinkingExisting(null)}
+          onLinked={() => {
+            setLinkingExisting(null);
+            void load();
+          }}
+        />
+      ) : null}
+
+      {devicesOf ? <DevicesDialog account={devicesOf} onClose={() => setDevicesOf(null)} onChanged={() => void load()} /> : null}
+
       {credentials ? <TempPasswordDialog info={credentials} onClose={() => setCredentials(null)} /> : null}
     </div>
   );
@@ -277,11 +311,15 @@ const CreateAccessDialog = ({
   companyId,
   companyName,
   onClose,
+  onFindExisting,
   onCreated,
 }: {
   companyId: number;
   companyName: string;
   onClose: () => void;
+  /** El usuario ya existe: abre la búsqueda para vincularlo con ese texto. */
+  onFindExisting: (username: string) => void;
+
   onCreated: (c: Awaited<ReturnType<typeof clientAccessService.create>>) => void;
 }) => {
   const [username, setUsername] = useState('');
@@ -367,7 +405,11 @@ const CreateAccessDialog = ({
             {error}
             {taken ? (
               <span className="mt-1 block">
-                Si esa persona ya usa la app en otra empresa, no cree otro usuario: abra el acceso de la empresa donde ya está y use «Vincular a otra empresa».
+                Si es la misma persona que ya usa la app en otra empresa, no cree otro usuario:{' '}
+                <button type="button" onClick={() => onFindExisting(normalizeUsername(username))} className="font-medium underline">
+                  búsquela y vincúlela a esta empresa
+                </button>
+                .
               </span>
             ) : null}
           </Alert>

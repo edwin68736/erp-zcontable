@@ -2,12 +2,10 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import Alert from '../../components/ui/Alert';
 import DialogShell from '../../components/clientAccess/DialogShell';
 import { useObjectUrl } from '../../hooks/useObjectUrl';
-import { clientAppAdminService, type ClientTeamProfile } from '../../services/clientAccess';
-import { usersService } from '../../services/users';
-import type { User } from '../../types/dashboard';
+import { clientAppAdminService, type ClientEligibleStaff, type ClientTeamProfile } from '../../services/clientAccess';
 import { formatDate } from '../../utils/format';
 import { notify } from '../../utils/notify';
-import { clientApiErrorMessage, validateImageFile, validateProfile } from '../../utils/clientAccess';
+import { clientApiErrorMessage, eligibleStaffLabel, validateImageFile, validateProfile } from '../../utils/clientAccess';
 import AppNote from './AppNote';
 
 /** Foto del perfil (se pide con el JWT del personal y se muestra como blob). */
@@ -224,7 +222,8 @@ const ProfileDialog = ({
   onSaved: () => void;
 }) => {
   const isNew = profile === null;
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<ClientEligibleStaff[]>([]);
+  const [usersLoading, setUsersLoading] = useState(profile === null);
   const [usersError, setUsersError] = useState('');
   const [userId, setUserId] = useState<number | null>(profile?.user_id ?? null);
   const [displayName, setDisplayName] = useState(profile?.display_name ?? '');
@@ -240,19 +239,24 @@ const ProfileDialog = ({
   const fileInput = useRef<HTMLInputElement>(null);
   const takenKey = takenUserIds.join(',');
 
-  // Solo se pide la lista de usuarios del ERP al agregar una persona.
+  // Solo se pide la lista al agregar una persona. Sale del mismo permiso de esta pantalla (no pide ver Usuarios) y trae solo a
+  // quienes pueden figurar como contadora o asistente: id, nombre y rol.
   useEffect(() => {
     if (!isNew) return;
     const taken = new Set(takenKey ? takenKey.split(',').map(Number) : []);
     let cancelled = false;
-    usersService
-      .list()
+    setUsersLoading(true);
+    setUsersError('');
+    clientAppAdminService
+      .listEligibleStaff()
       .then((list) => {
-        if (!cancelled) setUsers(list.filter((u) => u.active !== false && !taken.has(u.id)));
+        if (!cancelled) setUsers(list.filter((u) => !taken.has(u.id)));
       })
       .catch((e) => {
-        const forbidden = (e as { response?: { status?: number } })?.response?.status === 403;
-        if (!cancelled) setUsersError(forbidden ? 'Para elegir a la persona necesita además el permiso de ver Usuarios.' : 'No se pudo cargar la lista de usuarios.');
+        if (!cancelled) setUsersError(clientApiErrorMessage(e, 'No se pudo cargar la lista de personas del equipo.'));
+      })
+      .finally(() => {
+        if (!cancelled) setUsersLoading(false);
       });
     return () => {
       cancelled = true;
@@ -284,8 +288,6 @@ const ProfileDialog = ({
     const u = users.find((x) => x.id === id);
     if (u) {
       setDisplayName((v) => v || u.name);
-      setWorkEmail((v) => v || u.email || '');
-      setWorkPhone((v) => v || u.phone || '');
     }
   };
 
@@ -353,12 +355,16 @@ const ProfileDialog = ({
           <label className="block text-sm">
             <span className="mb-1 block text-xs font-medium text-slate-500">Persona (usuario del ERP)</span>
             <select value={userId ?? ''} onChange={(e) => pickUser(Number(e.target.value))} disabled={saving} className={fieldClass}>
-              <option value="">Elija…</option>
+              <option value="">{usersLoading ? 'Cargando…' : 'Elija…'}</option>
               {users.map((u) => (
-                <option key={u.id} value={u.id}>{u.name} ({u.username})</option>
+                <option key={u.id} value={u.id}>{eligibleStaffLabel(u)}</option>
               ))}
             </select>
+            <span className="mt-1 block text-xs text-slate-500">Solo aparecen usuarios activos que pueden figurar como contador o asistente de una empresa.</span>
             {usersError ? <Alert variant="warning" className="mt-2">{usersError}</Alert> : null}
+            {!usersLoading && !usersError && users.length === 0 ? (
+              <Alert variant="info" className="mt-2">No hay más personas disponibles: todas las que pueden figurar en un equipo ya tienen perfil.</Alert>
+            ) : null}
           </label>
         ) : null}
 

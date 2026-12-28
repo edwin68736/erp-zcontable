@@ -210,8 +210,33 @@ const AccountDialog = ({
   const [qrError, setQrError] = useState('');
   const [saving, setSaving] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const qrUrl = useObjectUrl(qrFile);
+  const [savedQr, setSavedQr] = useState<Blob | null>(null);
+  const [savedQrError, setSavedQrError] = useState(false);
+  const newQrUrl = useObjectUrl(qrFile);
+  const savedQrUrl = useObjectUrl(savedQr);
   const hadQr = Boolean(account?.has_qr);
+  const accountId = account?.id;
+
+  // QR ya guardado: se pide con el JWT del personal (por eso va como blob) para mostrarlo al editar.
+  useEffect(() => {
+    if (!accountId || !hadQr) return;
+    let cancelled = false;
+    setSavedQrError(false);
+    clientAppAdminService
+      .getPaymentQR(accountId)
+      .then((b) => {
+        if (!cancelled) setSavedQr(b);
+      })
+      .catch(() => {
+        if (!cancelled) setSavedQrError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId, hadQr]);
+
+  // Lo que se ve: el archivo recién elegido, o el guardado si no se pidió quitarlo.
+  const qrUrl = newQrUrl ?? (removeQr ? null : savedQrUrl);
 
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -324,8 +349,8 @@ const AccountDialog = ({
                 <img src={qrUrl} alt="Vista previa del QR" className="h-24 w-24 rounded border border-slate-200 object-contain" />
               ) : (
                 <span className="inline-flex h-24 w-24 flex-col items-center justify-center gap-1 rounded border border-dashed border-slate-300 bg-slate-50 px-1 text-center text-2xs text-slate-500">
-                  <i className="fas fa-qrcode text-2xl text-slate-400" />
-                  {hadQr && !removeQr ? 'QR cargado' : 'Sin QR'}
+                  <i className={`fas ${hadQr && !removeQr && !savedQrError ? 'fa-spinner fa-spin' : 'fa-qrcode'} text-2xl text-slate-400`} />
+                  {hadQr && !removeQr ? (savedQrError ? 'No se pudo mostrar' : 'Cargando…') : 'Sin QR'}
                 </span>
               )}
             </div>

@@ -47,7 +47,69 @@ export interface CreateClientAccessInput {
   company_ids: number[];
 }
 
+/** Metadatos de una lista paginada en el servidor (kernel.Pagination). */
+export interface ClientApiPagination {
+  page: number;
+  per_page: number;
+  total: number;
+  total_pages: number;
+}
+
+/** Cuenta del buscador para vincularla a otra empresa (sin hash, teléfono ni datos internos). */
+export interface ClientAccountSearchRow {
+  id: number;
+  username: string;
+  name: string;
+  active: boolean;
+  companies: ClientAccessCompany[];
+  /** Solo viene si se buscó con company_id: la cuenta ya tiene acceso ACTIVO a esa empresa. */
+  linked_to_company?: boolean;
+}
+
+export interface ClientAccountSearchParams {
+  q?: string;
+  /** Empresa destino: el servidor marca con linked_to_company las cuentas que ya tienen acceso. */
+  companyId?: number;
+  page?: number;
+  perPage?: number;
+}
+
+/** Dispositivo (teléfono) que ingresó con una cuenta. */
+export interface ClientDevice {
+  id: number;
+  platform: string;
+  app_version: string;
+  os_version: string;
+  label: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  revoked: boolean;
+  revoked_at?: string | null;
+  active_sessions: number;
+}
+
 export const clientAccessService = {
+  /** Busca cuentas existentes por usuario o nombre (paginado en el servidor). */
+  async searchAccounts(params: ClientAccountSearchParams): Promise<{ rows: ClientAccountSearchRow[]; pagination: ClientApiPagination }> {
+    const res = await client.get<{ data: ClientAccountSearchRow[]; pagination: ClientApiPagination }>('/client-access/accounts', {
+      params: { q: params.q || undefined, company_id: params.companyId, page: params.page, per_page: params.perPage },
+    });
+    return {
+      rows: res.data?.data ?? [],
+      pagination: res.data?.pagination ?? { page: 1, per_page: params.perPage ?? 20, total: 0, total_pages: 0 },
+    };
+  },
+
+  async listDevices(accountId: number): Promise<ClientDevice[]> {
+    const res = await client.get<{ data: ClientDevice[] }>(`/client-access/accounts/${accountId}/devices`);
+    return res.data?.data ?? [];
+  },
+
+  /** Revoca el dispositivo y cierra las sesiones abiertas desde él. */
+  async revokeDevice(accountId: number, deviceId: number): Promise<void> {
+    await client.post(`/client-access/accounts/${accountId}/devices/${deviceId}/revoke`);
+  },
+
   async listByCompany(companyId: number): Promise<ClientAccessAccount[]> {
     const res = await client.get<{ data: ClientAccessAccount[] }>(`/client-access/companies/${companyId}/accounts`);
     return res.data?.data ?? [];
@@ -153,6 +215,26 @@ export interface ClientAnnouncementInput {
 export interface ClientAnnouncementResult {
   created: number;
   skipped: number;
+  /** El comunicado creado; ausente si no se creó ningún aviso. */
+  announcement_id?: number;
+}
+
+/** Un comunicado del historial (uno por publicación, aunque haya ido a varias empresas). */
+export interface ClientAnnouncement {
+  id: number;
+  title: string;
+  body: string;
+  created_at: string;
+  company_count: number;
+  /** Nombre de quien lo publicó; vacío en los anteriores al historial. */
+  published_by: string;
+}
+
+/** Persona del personal que puede figurar como contadora o asistente (solo id, nombre y rol). */
+export interface ClientEligibleStaff {
+  id: number;
+  name: string;
+  role: string;
 }
 
 function imageForm(file: File): FormData {
@@ -223,6 +305,12 @@ export const clientAppAdminService = {
     await client.delete(`/client-access/payment-accounts/${id}`);
   },
 
+  /** QR guardado, para la vista previa del personal (el servidor exige el JWT: por eso va como blob). */
+  async getPaymentQR(id: number): Promise<Blob> {
+    const res = await client.get<Blob>(`/client-access/payment-accounts/${id}/qr`, { responseType: 'blob' });
+    return res.data;
+  },
+
   async putPaymentQR(id: number, file: File): Promise<void> {
     await client.put(`/client-access/payment-accounts/${id}/qr`, imageForm(file));
   },
@@ -231,7 +319,28 @@ export const clientAppAdminService = {
     await client.delete(`/client-access/payment-accounts/${id}/qr`);
   },
 
+  // Equipo: quién puede figurar (sin pedir el permiso de ver Usuarios)
+  async listEligibleStaff(): Promise<ClientEligibleStaff[]> {
+    const res = await client.get<{ data: ClientEligibleStaff[] }>('/client-access/eligible-staff');
+    return res.data?.data ?? [];
+  },
+
   // Comunicados
+  async listAnnouncements(page: number, perPage: number): Promise<{ rows: ClientAnnouncement[]; pagination: ClientApiPagination }> {
+    const res = await client.get<{ data: ClientAnnouncement[]; pagination: ClientApiPagination }>('/client-access/announcements', {
+      params: { page, per_page: perPage },
+    });
+    return {
+      rows: res.data?.data ?? [],
+      pagination: res.data?.pagination ?? { page, per_page: perPage, total: 0, total_pages: 0 },
+    };
+  },
+
+  /** Retira el comunicado: sus avisos desaparecen de las bandejas de los clientes. */
+  async retireAnnouncement(id: number): Promise<void> {
+    await client.delete(`/client-access/announcements/${id}`);
+  },
+
   async announce(input: ClientAnnouncementInput): Promise<ClientAnnouncementResult> {
     const res = await client.post<{ data: ClientAnnouncementResult }>('/client-access/announcements', input);
     return res.data.data;

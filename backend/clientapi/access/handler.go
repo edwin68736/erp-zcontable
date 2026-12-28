@@ -25,6 +25,7 @@ type Handler struct {
 func Register(r fiber.Router, d *kernel.Deps) {
 	h := &Handler{r: NewReader(d.DB), cfg: d.Cfg, now: d.Now}
 	r.Post("/accounts", h.Create)
+	r.Get("/accounts", h.Search)
 	r.Get("/companies/:companyId/accounts", h.ListByCompany)
 	r.Post("/accounts/:id/reset-password", h.ResetPassword)
 	r.Post("/accounts/:id/unlock", h.Unlock)
@@ -32,6 +33,8 @@ func Register(r fiber.Router, d *kernel.Deps) {
 	r.Delete("/accounts/:id/companies/:companyId", h.UnlinkCompany)
 	r.Post("/accounts/:id/revoke-sessions", h.RevokeSessions)
 	r.Post("/accounts/:id/active", h.SetActive)
+	r.Get("/accounts/:id/devices", h.ListDevices)
+	r.Post("/accounts/:id/devices/:deviceId/revoke", h.RevokeDevice)
 }
 
 var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,59}$`)
@@ -53,6 +56,11 @@ func actor(c fiber.Ctx) *uint {
 func (h *Handler) audit(c fiber.Ctx, accountID uint, companyID *uint, action string) {
 	_ = h.r.Log(store.ClientAccessLog{ClientAccountID: accountID, CompanyID: companyID, ActorUserID: actor(c), Action: action,
 		IP: kernel.RemoteIP(c), CreatedAt: h.now()})
+}
+
+func (h *Handler) auditResource(c fiber.Ctx, accountID uint, action, resource, resourceID string) {
+	_ = h.r.Log(store.ClientAccessLog{ClientAccountID: accountID, ActorUserID: actor(c), Action: action, Resource: resource,
+		ResourceID: resourceID, IP: kernel.RemoteIP(c), CreatedAt: h.now()})
 }
 
 func parseUint(s string) (uint, bool) {
@@ -124,7 +132,7 @@ func (h *Handler) Create(c fiber.Ctx) error {
 	if taken, err := h.r.UsernameTaken(username); err != nil {
 		return kernel.ServerError(c, err)
 	} else if taken {
-		return kernel.Fail(c, fiber.StatusConflict, "username_taken", "Ese usuario ya existe. Elija otro.")
+		return kernel.Fail(c, fiber.StatusConflict, "username_taken", "Ese usuario ya existe. Elija otro nombre de usuario o, si es la misma persona, vincúlela desde «Vincular usuario existente».")
 	}
 	temp, err := kernel.GenerateTempPassword()
 	if err != nil {

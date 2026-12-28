@@ -96,6 +96,12 @@ func Setup(app *fiber.App, db *gorm.DB, cfg *config.Config) *Hooks {
 	if err := store.EnsureDefaults(db); err != nil {
 		log.Printf("clientapi: no se pudo crear la configuración inicial de la app: %v", err)
 	}
+	// Los comunicados publicados antes de existir client_announcements se agrupan una sola vez (idempotente).
+	if n, err := store.BackfillAnnouncements(db); err != nil {
+		log.Printf("clientapi: no se pudieron agrupar los comunicados anteriores: %v", err)
+	} else if n > 0 {
+		log.Printf("clientapi: %d comunicados anteriores agrupados en el historial", n)
+	}
 	Mount(app, d)
 	log.Print("clientapi: API de la app de clientes montada en " + kernel.APIPrefix)
 	if d.Files.Enabled() {

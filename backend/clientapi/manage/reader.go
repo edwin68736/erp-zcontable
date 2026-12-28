@@ -1,6 +1,7 @@
 package manage
 
 import (
+	"strings"
 	"time"
 
 	"miappfiber/clientapi/kernel"
@@ -25,6 +26,10 @@ type Reader interface {
 	DeleteAccount(id uint) error
 	SetQR(id uint, path string, now time.Time) error
 	StudioCompanies(ids []uint) (int, error)
+	PublishAnnouncement(a *store.ClientAnnouncement, companyIDs []uint, keyFor func(companyID uint) string, now time.Time) (AnnouncementResult, error)
+	Announcements(page, perPage int) ([]announcementRow, int, error)
+	RetireAnnouncement(id uint, actor *uint, now time.Time) (removed int, found bool, err error)
+	EligibleStaff() ([]EligibleStaffDTO, error)
 	Log(row store.ClientAccessLog) error
 }
 
@@ -140,3 +145,135 @@ func (r *gormReader) StudioCompanies(ids []uint) (int, error) {
 }
 
 func (r *gormReader) Log(row store.ClientAccessLog) error { return r.db.Create(&row).Error }
+
+// PublishAnnouncement crea el comunicado y un aviso por empresa en UNA transacción. Los avisos repetidos (misma clave de no
+// duplicados) se omiten; si no se creó ninguno nuevo, no queda un comunicado vacío (a.ID vuelve a 0).
+func (r *gormReader) PublishAnnouncement(a *store.ClientAnnouncement, companyIDs []uint, keyFor func(uint) string, now time.Time) (AnnouncementResult, error) {
+	var res AnnouncementResult
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		res = AnnouncementResult{}
+		if err := tx.Create(a).Error; err != nil {
+			return err
+		}
+		for _, id := range companyIDs {
+			key := keyFor(id)
+			n := store.ClientNotification{CompanyID: id, Kind: store.NotifComunicado, Title: a.Title, Body: a.Body, DedupeKey: &key,
+				AnnouncementID: &a.ID, CreatedAt: now}
+			created, err := store.Notify(tx, &n)
+			if err != nil {
+				return err
+			}
+			if created {
+				res.Created++
+			} else {
+				res.Skipped++
+			}
+		}
+		if res.Created == 0 {
+			if err := tx.Delete(&store.ClientAnnouncement{}, a.ID).Error; err != nil {
+				return err
+			}
+			a.ID = 0
+		}
+		return nil
+	})
+	return res, err
+}
+
+type announcementRow struct {
+	ID           uint
+	Title        string
+	Body         string
+	CreatedAt    time.Time
+	CompanyCount int
+	PublishedBy  string
+}
+
+// Announcements comunicados no retirados que aún tienen avisos, del más reciente al más antiguo.
+func (r *gormReader) Announcements(page, perPage int) ([]announcementRow, int, error) {
+	base := r.db.Table("client_announcements AS a").Where("a.retired_at IS NULL").
+		Where("EXISTS (SELECT 1 FROM client_notifications n WHERE n.announcement_id = a.id)")
+	var total int64
+	if err := base.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var rows []announcementRow
+	err := base.Session(&gorm.Session{}).
+		Select("a.id AS id, a.title AS title, a.body AS body, a.created_at AS created_at, COALESCE(u.name, '') AS published_by, " +
+			"(SELECT COUNT(DISTINCT n.company_id) FROM client_notifications n WHERE n.announcement_id = a.id) AS company_count").
+		Joins("LEFT JOIN users AS u ON u.id = a.created_by_user_id").
+		Order("a.created_at DESC, a.id DESC").Limit(perPage).Offset((page - 1) * perPage).Scan(&rows).Error
+	return rows, int(total), err
+}
+
+// RetireAnnouncement marca el comunicado como retirado y borra sus avisos (y las marcas de lectura) de las bandejas, todo en una
+// transacción. found=false si no existe o ya estaba retirado (el UPDATE condicionado hace de cerrojo ante dos retiros a la vez).
+func (r *gormReader) RetireAnnouncement(id uint, actor *uint, now time.Time) (int, bool, error) {
+	var removed int
+	var found bool
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&store.ClientAnnouncement{}).Where("id = ? AND retired_at IS NULL", id).
+			Updates(map[string]any{"retired_at": now, "retired_by_user_id": actor})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		found = true
+		if err := tx.Exec("DELETE FROM client_notification_reads WHERE notification_id IN (SELECT id FROM client_notifications WHERE announcement_id = ?)", id).Error; err != nil {
+			return err
+		}
+		del := tx.Where("announcement_id = ?", id).Delete(&store.ClientNotification{})
+		removed = int(del.RowsAffected)
+		return del.Error
+	})
+	return removed, found, err
+}
+
+// Permisos que habilitan a una persona para figurar en el equipo de una empresa (mismos que valida la ficha de la empresa:
+// alcance de todo el estudio, o asignarse como contador / asistente). Se repiten aquí como texto porque este módulo no importa
+// el paquete rbac del ERP; la prueba de independencia lo vigila.
+var eligiblePermissions = []string{"access.studio", "companies.assign_accountant", "companies.assign_assistant"}
+
+// EligibleStaff usuarios activos con alguno de esos permisos (vía user_roles → role_permissions) con los nombres de sus roles.
+func (r *gormReader) EligibleStaff() ([]EligibleStaffDTO, error) {
+	var users []struct {
+		ID   uint
+		Name string
+	}
+	err := r.db.Table("users AS u").Select("u.id AS id, u.name AS name").
+		Where("u.deleted_at IS NULL AND u.active = ?", true).
+		Where(`EXISTS (SELECT 1 FROM user_roles ur
+			JOIN role_permissions rp ON rp.role_id = ur.role_id
+			JOIN permissions p ON p.id = rp.permission_id
+			WHERE ur.user_id = u.id AND p.code IN ?)`, eligiblePermissions).
+		Order("u.name ASC, u.id ASC").Limit(500).Scan(&users).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]EligibleStaffDTO, 0, len(users))
+	if len(users) == 0 {
+		return out, nil
+	}
+	ids := make([]uint, 0, len(users))
+	for _, u := range users {
+		ids = append(ids, u.ID)
+	}
+	var roles []struct {
+		UserID uint
+		Name   string
+	}
+	if err := r.db.Table("user_roles AS ur").Select("ur.user_id AS user_id, ro.name AS name").
+		Joins("JOIN roles AS ro ON ro.id = ur.role_id").Where("ur.user_id IN ?", ids).Order("ro.name ASC").Scan(&roles).Error; err != nil {
+		return nil, err
+	}
+	byUser := map[uint][]string{}
+	for _, ro := range roles {
+		byUser[ro.UserID] = append(byUser[ro.UserID], ro.Name)
+	}
+	for _, u := range users {
+		out = append(out, EligibleStaffDTO{ID: u.ID, Name: u.Name, Role: strings.Join(byUser[u.ID], ", ")})
+	}
+	return out, nil
+}

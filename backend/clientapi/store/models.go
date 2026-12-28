@@ -22,6 +22,7 @@ func Models() []any {
 		&ClientAccessLog{},
 		&ClientNotification{},
 		&ClientNotificationRead{},
+		&ClientAnnouncement{},
 		&ClientAppSettings{},
 		&ClientTeamProfile{},
 		&ClientPaymentAccount{},
@@ -142,7 +143,10 @@ type ClientNotification struct {
 	// DedupeKey evita avisos repetidos (p. ej. «liq:123»): índice único; NULL (comunicados manuales) no se compara. Los
 	// disparadores usan Notify, que ignora el segundo intento con la misma clave.
 	DedupeKey *string `gorm:"size:80;uniqueIndex:ux_client_notif_dedupe"`
-	CreatedAt time.Time
+	// AnnouncementID comunicado al que pertenece el aviso (kind = comunicado). NULL en los avisos automáticos y en los
+	// comunicados anteriores a esta columna, hasta que BackfillAnnouncements los agrupa.
+	AnnouncementID *uint `gorm:"index"`
+	CreatedAt      time.Time
 }
 
 func (ClientNotification) TableName() string { return "client_notifications" }
@@ -166,6 +170,84 @@ type ClientNotificationRead struct {
 }
 
 func (ClientNotificationRead) TableName() string { return "client_notification_reads" }
+
+// ClientAnnouncement un comunicado publicado por el personal: agrupa los avisos (uno por empresa) creados en una misma
+// publicación, para poder listarlo y retirarlo. Retirar = borrar sus avisos de las bandejas; la fila queda con RetiredAt
+// como constancia (y deja de listarse).
+type ClientAnnouncement struct {
+	ID              uint   `gorm:"primaryKey"`
+	Title           string `gorm:"size:200;not null"`
+	Body            string `gorm:"size:1000"`
+	CreatedByUserID *uint
+	CreatedAt       time.Time `gorm:"index"`
+	RetiredAt       *time.Time
+	RetiredByUserID *uint
+}
+
+func (ClientAnnouncement) TableName() string { return "client_announcements" }
+
+// peruZone Perú no usa horario de verano: UTC-5 fijo (evita depender de la base de zonas horarias para agrupar por día).
+var peruZone = time.FixedZone("PET", -5*3600)
+
+// BackfillAnnouncements agrupa en comunicados los avisos de tipo «comunicado» que aún no tienen announcement_id (los publicados
+// antes de existir la tabla). Un grupo = mismo título, mismo texto y mismo día (hora de Lima), que es lo que una publicación a
+// varias empresas genera. Es idempotente: tras correr, ya no quedan avisos sin comunicado. Devuelve cuántos comunicados creó.
+// Los comunicados antiguos quedan sin autor (CreatedByUserID nulo): no hay forma fiable de saberlo.
+func BackfillAnnouncements(db *gorm.DB) (int, error) {
+	var rows []struct {
+		ID        uint
+		Title     string
+		Body      string
+		CreatedAt time.Time
+	}
+	if err := db.Model(&ClientNotification{}).Select("id, title, body, created_at").
+		Where("kind = ? AND announcement_id IS NULL", NotifComunicado).Order("id ASC").Scan(&rows).Error; err != nil {
+		return 0, err
+	}
+	type group struct {
+		title, body string
+		first       time.Time
+		ids         []uint
+	}
+	var order []string
+	groups := map[string]*group{}
+	for _, r := range rows {
+		key := r.Title + "\x00" + r.Body + "\x00" + r.CreatedAt.In(peruZone).Format("2006-01-02")
+		g := groups[key]
+		if g == nil {
+			g = &group{title: r.Title, body: r.Body, first: r.CreatedAt}
+			groups[key] = g
+			order = append(order, key)
+		}
+		if r.CreatedAt.Before(g.first) {
+			g.first = r.CreatedAt
+		}
+		g.ids = append(g.ids, r.ID)
+	}
+	created := 0
+	for _, key := range order {
+		g := groups[key]
+		err := db.Transaction(func(tx *gorm.DB) error {
+			a := ClientAnnouncement{Title: g.title, Body: g.body, CreatedAt: g.first}
+			if err := tx.Create(&a).Error; err != nil {
+				return err
+			}
+			for i := 0; i < len(g.ids); i += 500 {
+				end := min(i+500, len(g.ids))
+				if err := tx.Model(&ClientNotification{}).Where("id IN ? AND announcement_id IS NULL", g.ids[i:end]).
+					Update("announcement_id", a.ID).Error; err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return created, err
+		}
+		created++
+	}
+	return created, nil
+}
 
 // ClientAppSettings una sola fila: datos del estudio para la app e interruptores globales (no por usuario).
 type ClientAppSettings struct {

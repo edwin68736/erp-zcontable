@@ -246,3 +246,85 @@ export function announcementResultText(r: { created: number; skipped: number }):
   }
   return { title, partial: false };
 }
+
+// ───────────────────────────── Vincular usuario existente ─────────────────────────────
+
+/** Tope del texto de búsqueda de cuentas (igual que el servidor). */
+export const ACCOUNT_SEARCH_MAX = 100;
+
+/** Texto que se envía al buscador: recortado y sin pasar del tope del servidor. */
+export const normalizeSearchQuery = (q: string): string => [...q.trim()].slice(0, ACCOUNT_SEARCH_MAX).join('');
+
+/** «Empresa A, Empresa B y 2 más»: las primeras empresas de la cuenta, solo las que tienen el vínculo activo. */
+export function linkedCompaniesText(companies: { business_name: string; active: boolean }[], max = 2): string {
+  const names = companies.filter((c) => c.active).map((c) => c.business_name);
+  if (names.length === 0) return 'Sin empresas activas';
+  if (names.length <= max) return names.join(', ');
+  return `${names.slice(0, max).join(', ')} y ${names.length - max} más`;
+}
+
+/** Si una cuenta del buscador se puede vincular a la empresa destino, y si no, por qué. */
+export function linkAvailability(a: { active: boolean; linked_to_company?: boolean }): { canLink: boolean; reason: string } {
+  if (a.linked_to_company) return { canLink: false, reason: 'Ya tiene acceso a esta empresa' };
+  if (!a.active) return { canLink: true, reason: 'La cuenta está desactivada: al vincularla seguirá sin poder ingresar hasta que la active' };
+  return { canLink: true, reason: '' };
+}
+
+// ───────────────────────────── Dispositivos ─────────────────────────────
+
+export interface DeviceView {
+  label: string;
+  platform: string;
+  app_version: string;
+  os_version: string;
+  revoked: boolean;
+  active_sessions: number;
+}
+
+/** Nombre para mostrar: la etiqueta que mandó la app o, si no hay, la plataforma. */
+export function deviceName(d: Pick<DeviceView, 'label' | 'platform'>): string {
+  const label = d.label.trim();
+  if (label) return label;
+  return d.platform.trim() ? `Teléfono ${d.platform.trim()}` : 'Teléfono sin nombre';
+}
+
+/** «Android 14 · app 1.2.0»; omite lo que no vino. */
+export function deviceSoftware(d: Pick<DeviceView, 'platform' | 'app_version' | 'os_version'>): string {
+  const os = d.platform.trim().toLowerCase() === 'android' ? 'Android' : d.platform.trim();
+  const parts = [[os, d.os_version.trim()].filter(Boolean).join(' '), d.app_version.trim() ? `app ${d.app_version.trim()}` : ''].filter(Boolean);
+  return parts.length ? parts.join(' · ') : '—';
+}
+
+export interface DeviceStatus {
+  label: string;
+  tone: 'slate' | 'red' | 'emerald';
+  /** Se puede revocar: no está revocado. */
+  canRevoke: boolean;
+}
+
+/** Revocado → «Revocado»; con sesiones abiertas → «Con sesión»; si no, «Sin sesión». */
+export function deviceStatus(d: Pick<DeviceView, 'revoked' | 'active_sessions'>): DeviceStatus {
+  if (d.revoked) return { label: 'Revocado', tone: 'red', canRevoke: false };
+  if (d.active_sessions > 0) return { label: d.active_sessions === 1 ? '1 sesión abierta' : `${d.active_sessions} sesiones abiertas`, tone: 'emerald', canRevoke: true };
+  return { label: 'Sin sesión abierta', tone: 'slate', canRevoke: true };
+}
+
+// ───────────────────────────── Historial de comunicados y personal elegible ─────────────────────────────
+
+/** Quién publicó el comunicado; los anteriores al historial no tienen autor. */
+export const announcementAuthor = (publishedBy: string): string => publishedBy.trim() || 'Sin registro (anterior al historial)';
+
+/** Resumen de un texto largo para la lista (sin cortar a mitad de palabra cuando se puede). */
+export function snippet(text: string, max = 140): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  const chars = [...t];
+  if (chars.length <= max) return t;
+  const cut = chars.slice(0, max).join('');
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
+/** «Ana Pérez — Contador»: nombre y roles de una persona elegible; solo el nombre si no tiene rol. */
+export function eligibleStaffLabel(s: { name: string; role: string }): string {
+  return s.role.trim() ? `${s.name} — ${s.role.trim()}` : s.name;
+}

@@ -3,7 +3,6 @@ package manage
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -20,7 +19,6 @@ import (
 	"unicode"
 
 	"miappfiber/clientapi/kernel"
-	"miappfiber/clientapi/rules"
 	"miappfiber/clientapi/store"
 
 	"github.com/gofiber/fiber/v3"
@@ -54,7 +52,13 @@ func Register(r fiber.Router, d *kernel.Deps) {
 	r.Put("/payment-accounts/:id/qr", h.PutQR)
 	r.Delete("/payment-accounts/:id/qr", h.DeleteQR)
 
+	r.Get("/payment-accounts/:id/qr", h.GetQR)
+
+	r.Get("/announcements", h.ListAnnouncements)
 	r.Post("/announcements", h.Announce)
+	r.Delete("/announcements/:id", h.RetireAnnouncement)
+
+	r.Get("/eligible-staff", h.EligibleStaff)
 }
 
 // ---------- utilidades ----------
@@ -549,6 +553,25 @@ func (h *Handler) DeleteAccount(c fiber.Ctx) error {
 	return kernel.OK(c, fiber.Map{"ok": true})
 }
 
+// GetQR vista previa del QR guardado para el personal (el servidor exige el JWT y el permiso: por eso el ERP lo pide como blob).
+func (h *Handler) GetQR(c fiber.Ctx) error {
+	a, resp, ok := h.findAccount(c)
+	if !ok {
+		return resp
+	}
+	if a.QRPath == "" {
+		return kernel.NotFound(c)
+	}
+	data, err := h.d.Files.Read(a.QRPath)
+	if err != nil {
+		return kernel.NotFound(c)
+	}
+	c.Set(fiber.HeaderContentType, http.DetectContentType(data))
+	c.Set(fiber.HeaderCacheControl, "private, no-store")
+	c.Set("X-Content-Type-Options", "nosniff")
+	return c.Send(data)
+}
+
 // PutQR sube o reemplaza el QR de la cuenta (JPG o PNG, hasta 2 MB).
 func (h *Handler) PutQR(c fiber.Ctx) error {
 	a, resp, ok := h.findAccount(c)
@@ -596,59 +619,4 @@ func (h *Handler) DeleteQR(c fiber.Ctx) error {
 	}
 	h.audit(c, "staff.payment_account_qr_removed", "payment_account", strconv.FormatUint(uint64(a.ID), 10))
 	return kernel.OK(c, fiber.Map{"ok": true})
-}
-
-// ---------- comunicados ----------
-
-// Announce publica un comunicado en la bandeja de una o varias empresas. Mismo texto, misma empresa y mismo día no se repite.
-func (h *Handler) Announce(c fiber.Ctx) error {
-	var req AnnouncementRequest
-	if !body(c, &req) {
-		return kernel.BadRequest(c, "invalid_body", "Datos no válidos.")
-	}
-	title, ok1 := cleanText(req.Title, 200)
-	text, ok2 := cleanText(req.Body, 1000)
-	if title == "" || !ok1 {
-		return kernel.BadRequest(c, "invalid_title", "Escriba el título del comunicado (hasta 200 caracteres).")
-	}
-	if !ok2 {
-		return kernel.BadRequest(c, "invalid_body_text", "El texto del comunicado es demasiado largo (máximo 1000 caracteres).")
-	}
-	seen := map[uint]bool{}
-	var ids []uint
-	for _, id := range req.CompanyIDs {
-		if id != 0 && !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 || len(ids) > 500 {
-		return kernel.BadRequest(c, "company_required", "Indique de 1 a 500 empresas.")
-	}
-	n, err := h.r.StudioCompanies(ids)
-	if err != nil {
-		return kernel.ServerError(c, err)
-	}
-	if n != len(ids) {
-		return kernel.BadRequest(c, "company_invalid", "Alguna empresa no existe o no es cliente del estudio.")
-	}
-	sum := sha256.Sum256([]byte(title + "\n" + text))
-	digest := hex.EncodeToString(sum[:8])
-	day := rules.DateOnly(h.now())
-	var res AnnouncementResult
-	for _, id := range ids {
-		key := fmt.Sprintf("com:%s:%d:%s", digest, id, day)
-		note := store.ClientNotification{CompanyID: id, Kind: store.NotifComunicado, Title: title, Body: text, DedupeKey: &key, CreatedAt: h.now()}
-		created, err := store.Notify(h.d.DB, &note)
-		if err != nil {
-			return kernel.ServerError(c, err)
-		}
-		if created {
-			res.Created++
-		} else {
-			res.Skipped++
-		}
-	}
-	h.audit(c, "staff.announcement_published", "announcement", strconv.Itoa(res.Created))
-	return kernel.Created(c, res)
 }

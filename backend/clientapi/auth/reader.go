@@ -94,6 +94,9 @@ func (r *gormReader) CreateSession(s *store.ClientSession, dev DeviceInfo, now t
 				if err := tx.Model(&d).Updates(map[string]any{
 					"platform": dev.Platform, "app_version": dev.AppVersion, "os_version": dev.OSVersion,
 					"label": dev.Label, "last_seen_at": now,
+					// Un inicio de sesión válido desde el mismo teléfono lo vuelve a habilitar: revocar cierra sus sesiones,
+					// no lo bloquea (para cortar el acceso, desactivar la cuenta o restablecer su contraseña).
+					"revoked_at": nil,
 				}).Error; err != nil {
 					return err
 				}
