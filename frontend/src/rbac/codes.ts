@@ -66,6 +66,8 @@ export const P = {
   settingsFirmUploadPaymentQR: 'settings.firm_upload_payment_qr',
   securityEventsView: 'security.events_view',
   securityDevicesManage: 'security.devices_manage',
+  /** Accesos de clientes y administración de la app Android (backend: rbac.ClientAccessManage). */
+  clientAccessManage: 'client_access.manage',
   usersView: 'users.view',
   usersCreate: 'users.create',
   usersUpdate: 'users.update',

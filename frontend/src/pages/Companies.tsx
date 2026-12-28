@@ -71,6 +71,7 @@ const Companies = () => {
     [],
   );
   const canDelete = useMemo(() => auth.hasPermission(P.companiesDelete), []);
+  const canClientAccess = useMemo(() => auth.hasPermission(P.clientAccessManage), []);
 
   const [teamModalOpen, setTeamModalOpen] = useState(false);
   const [teamCompany, setTeamCompany] = useState<Company | null>(null);
@@ -609,6 +610,16 @@ const Companies = () => {
                            className="inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100">
                           <i className="fas fa-address-book mr-1"></i>
                         </Link>
+                        {canClientAccess && company.client_type !== 'externo' ? (
+                          <Link
+                            to={`/companies/${company.id}/client-access`}
+                            title="Accesos de clientes a la app"
+                            aria-label="Accesos de clientes a la app"
+                            className="inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            <i className="fas fa-mobile-screen-button mr-1"></i>
+                          </Link>
+                        ) : null}
                         {canUpsert ? (
                           <Link
                             to={`/companies/${company.id}/edit`}

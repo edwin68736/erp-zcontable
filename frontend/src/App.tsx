@@ -8,6 +8,7 @@ import CompanyForm from './pages/CompanyForm';
 import CompanyStatement from './pages/CompanyStatement';
 import CompanyContacts from './pages/CompanyContacts';
 import CompanyContactForm from './pages/CompanyContactForm';
+import CompanyClientAccess from './pages/CompanyClientAccess';
 import Documents from './pages/Documents';
 import FiscalDocumentSeries from './pages/FiscalDocumentSeries';
 import FiscalReceipts from './pages/FiscalReceipts';
@@ -29,6 +30,7 @@ import Reports from './pages/Reports';
 import Settings from './pages/Settings';
 import Profile from './pages/Profile';
 import SecurityCenter from './pages/settings/SecurityCenter';
+import ClientAppSettings from './pages/settings/ClientAppSettings';
 import ActivityConfigurationSettings from './pages/settings/ActivityConfigurationSettings';
 import Users from './pages/Users';
 import UserForm from './pages/UserForm';
@@ -158,6 +160,7 @@ function App() {
             <Route path="companies/:companyID/contacts" element={guard(P.companiesView, <CompanyContacts />)} />
             <Route path="companies/:companyID/contacts/new" element={guard(P.companiesView, <CompanyContactForm />)} />
             <Route path="companies/:companyID/contacts/:id/edit" element={guard(P.companiesView, <CompanyContactForm />)} />
+            <Route path="companies/:companyID/client-access" element={guard(P.clientAccessManage, <CompanyClientAccess />)} />
             <Route path="documents" element={guard(P.documentsView, <Documents />)} />
             <Route path="tax-settlements" element={guard(P.taxSettlementsList, <TaxSettlements />)} />
             <Route path="tax-settlements/new" element={guard(P.taxSettlementsList, <TaxSettlementNew />)} />
@@ -251,6 +254,7 @@ function App() {
             <Route path="pos" element={guard(P.salesEmit, <PosSale />)} />
             <Route path="pos/history" element={guard(P.salesHistory, <PosHistory />)} />
             <Route path="settings/security" element={guard([P.securityEventsView, P.securityDevicesManage], <SecurityCenter />)} />
+            <Route path="settings/client-app" element={guard(P.clientAccessManage, <ClientAppSettings />)} />
             <Route path="settings/firm" element={guard(P.settingsFirmView, <Settings />)} />
             <Route path="settings/activity-configuration" element={guard(P.settingsFirmView, <ActivityConfigurationSettings />)} />
             <Route path="settings/fiscal-series" element={guard(P.fiscalSeriesView, <FiscalDocumentSeries />)} />

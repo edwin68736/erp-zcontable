@@ -28,6 +28,7 @@ import Input from '../components/ui/Input';
 import { confirmDialog } from '../utils/confirmDialog';
 import Alert from '../components/ui/Alert';
 import { notify } from '../utils/notify';
+import ClientAccessPanel from '../components/clientAccess/ClientAccessPanel';
 
 function toDateInput(value?: string): string {
   if (!value) return '';
@@ -118,7 +119,11 @@ const CompanyForm = () => {
   const [defaultPaymentDocumentType, setDefaultPaymentDocumentType] = useState<'rh' | 'factura'>('rh');
   const [clientType, setClientType] = useState<'estudio' | 'externo'>('estudio');
 
-  const [activeTab, setActiveTab] = useState<'company' | 'team' | 'contacts'>('company');
+  // «Accesos de clientes» (app Android): solo al editar una empresa del estudio y con el permiso client_access.manage.
+  const canClientAccess = useMemo(() => auth.hasPermission(P.clientAccessManage), []);
+  const [activeTab, setActiveTab] = useState<'company' | 'team' | 'contacts' | 'access'>(
+    searchParams.get('tab') === 'access' && canClientAccess ? 'access' : 'company',
+  );
 
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -556,6 +561,19 @@ const CompanyForm = () => {
             >
               Contactos de la empresa
             </button>
+            {isEdit && canClientAccess && clientType !== 'externo' ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab('access')}
+                className={`px-4 py-2 rounded-full text-sm font-medium border ${
+                  activeTab === 'access'
+                    ? 'bg-primary-600 text-white border-primary-600'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Accesos de clientes
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -1103,7 +1121,11 @@ const CompanyForm = () => {
           </div>
         ) : null}
 
-        <div className="pt-2">
+        {activeTab === 'access' && isEdit && companyId && canClientAccess ? (
+          <ClientAccessPanel companyId={companyId} companyName={businessName.trim() || 'esta empresa'} />
+        ) : null}
+
+        <div className={`pt-2${activeTab === 'access' ? ' hidden' : ''}`}>
           <button
             type="submit"
             disabled={!canUpsert}

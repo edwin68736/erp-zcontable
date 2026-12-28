@@ -405,6 +405,7 @@ export const STUDIO_SECTION = {
     },
     { to: '/users', icon: 'fas fa-users-cog', label: 'Usuarios', permission: P.usersView },
     { to: '/settings/security', icon: 'fas fa-shield-halved', label: 'Seguridad', permission: P.securityEventsView },
+    { to: '/settings/client-app', icon: 'fas fa-mobile-screen-button', label: 'App de clientes', permission: P.clientAccessManage },
     { to: '/users/roles', icon: 'fas fa-user-shield', label: 'Roles y permisos', permission: P.rbacRolesView },
     {
       to: '/settings/fiscal-series',
