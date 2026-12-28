@@ -84,6 +84,47 @@ func TestAreas_repartoUnaVez(t *testing.T) {
 	}
 }
 
+// TestAreas_estudioEsAreaPropia: «Estudio» (ajustes generales) es un área independiente: solo la tienen el Super usuario
+// y el Administrador por defecto; Supervisor, Contador, Gerencia, Asistente, Analista y Emisor no entran. En una
+// instalación existente la reciben una sola vez quienes ya usaban esos ajustes (también los roles propios).
+func TestAreas_estudioEsAreaPropia(t *testing.T) {
+	db := setupRBACTestDB(t)
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 1: %v", err)
+	}
+	want := map[string]bool{rbac.RoleSuperusuario: true, rbac.RoleAdministrador: true}
+	for _, r := range rbac.SystemRoleCodes() {
+		if _, ok := roleCodes(t, db, r)[rbac.AccessStudioArea]; ok != want[r] {
+			t.Errorf("rol %s: entra a Estudio=%v, esperado %v", r, ok, want[r])
+		}
+	}
+
+	// Instalación existente: se quita el permiso y su marca, y un rol propio que administra usuarios debe recibirlo.
+	var est, users models.Permission
+	db.Where("code = ?", rbac.AccessStudioArea).First(&est)
+	db.Where("code = ?", rbac.UsersView).First(&users)
+	db.Where("permission_id = ?", est.ID).Delete(&models.RolePermission{})
+	db.Where("name = ?", "rbac_area_estudio_v1").Delete(&models.SchemaMigration{})
+	jefe := models.Role{Code: "jefe", Name: "Jefe", IsSystem: false}
+	db.Create(&jefe)
+	db.Create(&models.RolePermission{RoleID: jefe.ID, PermissionID: users.ID})
+	otro := models.Role{Code: "otro", Name: "Otro", IsSystem: false}
+	db.Create(&otro)
+	var view models.Permission
+	db.Where("code = ?", rbac.CompaniesView).First(&view)
+	db.Create(&models.RolePermission{RoleID: otro.ID, PermissionID: view.ID})
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 2: %v", err)
+	}
+	has := func(role string) bool { _, ok := roleCodes(t, db, role)[rbac.AccessStudioArea]; return ok }
+	if !has("jefe") || !has(rbac.RoleAdministrador) {
+		t.Fatal("quien ya administraba usuarios debía recibir el área Estudio")
+	}
+	if has("otro") || has(rbac.RoleAsistente) || has(rbac.RoleSupervisor) {
+		t.Fatal("quien no usaba los ajustes del estudio no debía recibir el área Estudio")
+	}
+}
+
 // TestAreas_permisosDeAdministracion: calendario y cumpleaños de Administración son solo del Super usuario y el
 // Administrador (el resto se asigna desde Roles y permisos); registrar el gerente lo hace quien opera los controles
 // (Asistente, Analista, Supervisores), no el Emisor.

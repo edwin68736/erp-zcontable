@@ -38,7 +38,7 @@ const Layout = () => {
     return () => registerNavigator(null);
   }, [navigate]);
   // Inicio: el selector de áreas y el Inicio de cada área (la escena del robot).
-  const isHome = pathname === '/' || pathname === '/contabilidad' || pathname === '/administracion';
+  const isHome = pathname === '/' || pathname === '/contabilidad' || pathname === '/administracion' || pathname === '/estudio';
   const currentArea = resolveCurrentArea(pathname);
   // El selector de áreas (/) es la puerta de entrada: no lleva menú lateral; cada área trae el suyo.
   const isAreaSelector = pathname === '/';
@@ -307,8 +307,8 @@ const Layout = () => {
       <IdleLogoutGuard />
       <ReauthDialog />
       <NotifyHost />
-      {/* Los avisos de Buzón y el calendario son de Contabilidad: no van en el selector de áreas ni en Administración. */}
-      {isAreaSelector || currentArea === 'administracion' ? null : <FloatingReminders />}
+      {/* Los avisos de Buzón y el calendario son de Contabilidad: no van en el selector de áreas ni en las demás áreas. */}
+      {isAreaSelector || currentArea !== 'contabilidad' ? null : <FloatingReminders />}
     </div>
   );
 };

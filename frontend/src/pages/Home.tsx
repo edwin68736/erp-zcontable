@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import HomeRail from '../components/home/HomeRail';
 import HomeRobot from '../components/home/HomeRobot';
 import { getArea, type AreaId } from '../navigation/areas';
-import { getHomeModules } from '../navigation/homeModules';
+import { getAreaHomeModules } from '../navigation/homeModules';
 import { getHomeSections } from '../navigation/homeShortcuts';
 import { auth } from '../services/auth';
 import { usePermissionsVersion } from '../rbac/hooks';
@@ -22,8 +22,8 @@ const Home = ({ area = 'contabilidad' }: HomeProps) => {
   const firstName = displayName.split(/\s+/)[0].toUpperCase();
   const areaCfg = getArea(area);
   const inConstruction = !areaCfg.ready;
-  // Los accesos que giran alrededor del robot son los de Contabilidad; un área en construcción no tiene ninguno.
-  const modules = useMemo(() => (inConstruction ? [] : getHomeModules()), [inConstruction]);
+  // Los accesos que giran alrededor del robot son los de cada área; un área en construcción no tiene ninguno.
+  const modules = useMemo(() => (inConstruction ? [] : getAreaHomeModules(area)), [inConstruction, area]);
   const sections = useMemo(() => getHomeSections(areaCfg.moduleIds), [areaCfg]);
   const angles = useMemo(() => ringAngles(modules.length), [modules.length]);
   const { rootRef, onMove, onLeave } = useHomeScene();
@@ -79,7 +79,7 @@ const Home = ({ area = 'contabilidad' }: HomeProps) => {
           </section>
           </div>
 
-          {inConstruction ? null : <HomeRail />}
+          {inConstruction || area !== 'contabilidad' ? null : <HomeRail />}
         </div>
 
         {sections.length === 0 && !inConstruction ? (

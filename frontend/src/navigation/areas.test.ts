@@ -9,7 +9,7 @@ import {
   rememberArea,
   resolveCurrentArea,
 } from './areas';
-import { OPERATIONAL_MODULES, getVisibleOperationalModules, isStudioSectionVisible } from './sidebarConfig';
+import { OPERATIONAL_MODULES, getVisibleOperationalModules } from './sidebarConfig';
 
 /** Almacenamiento mínimo para correr en el entorno de pruebas sin navegador. */
 function stubBrowser(permissions: string[], local: Record<string, string> = {}) {
@@ -31,10 +31,10 @@ beforeEach(() => stubBrowser([]));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('áreas del ERP', () => {
-  it('hay dos áreas, con su ruta de Inicio y su permiso', () => {
-    expect(AREAS.map((a) => a.id)).toEqual(['contabilidad', 'administracion']);
-    expect(AREAS.map((a) => a.home)).toEqual(['/contabilidad', '/administracion']);
-    expect(AREAS.map((a) => a.permission)).toEqual([P.accessAccounting, P.accessAdministration]);
+  it('hay tres áreas, con su ruta de Inicio y su permiso', () => {
+    expect(AREAS.map((a) => a.id)).toEqual(['contabilidad', 'administracion', 'estudio']);
+    expect(AREAS.map((a) => a.home)).toEqual(['/contabilidad', '/administracion', '/estudio']);
+    expect(AREAS.map((a) => a.permission)).toEqual([P.accessAccounting, P.accessAdministration, P.accessStudioArea]);
     expect(AREAS.find((a) => a.id === 'administracion')?.ready).toBe(false);
   });
 
@@ -42,7 +42,8 @@ describe('áreas del ERP', () => {
     const deAdmin = ['adminResources', 'pos', 'incorporation', 'accountingFiles', 'adminFinance'];
     for (const m of OPERATIONAL_MODULES) {
       const owners = AREAS.filter((a) => (a.moduleIds as string[]).includes(m.id)).map((a) => a.id);
-      expect(owners, `módulo ${m.id}`).toEqual([deAdmin.includes(m.id) ? 'administracion' : 'contabilidad']);
+      const esperada = m.id === 'studio' ? 'estudio' : deAdmin.includes(m.id) ? 'administracion' : 'contabilidad';
+      expect(owners, `módulo ${m.id}`).toEqual([esperada]);
     }
   });
 
@@ -51,7 +52,7 @@ describe('áreas del ERP', () => {
     const links = admin.flatMap((m) => m.entries.flatMap((e) => (e.type === 'link' ? [e] : e.items)));
     expect(links.length).toBeGreaterThan(0);
     for (const l of links) expect(l.to.startsWith('/administracion/'), l.to).toBe(true);
-    const contabilidad = OPERATIONAL_MODULES.filter((m) => !admin.includes(m)).flatMap((m) => m.entries.flatMap((e) => (e.type === 'link' ? [e] : e.items)));
+    const contabilidad = OPERATIONAL_MODULES.filter((m) => !admin.includes(m) && m.id !== 'studio').flatMap((m) => m.entries.flatMap((e) => (e.type === 'link' ? [e] : e.items)));
     const used = new Set(contabilidad.map((l) => l.to));
     for (const l of links) expect(used.has(l.to), `ruta compartida: ${l.to}`).toBe(false);
   });
@@ -103,9 +104,63 @@ describe('áreas del ERP', () => {
     expect(getVisibleOperationalModules(admin.moduleIds).some((m) => m.id === 'adminResources')).toBe(false);
   });
 
-  it('Estudio, perfil y cierre de sesión no son de ningún área', () => {
-    for (const p of ['/users', '/users/roles', '/settings/firm', '/settings/security', '/profile', '/logout']) {
+  it('Estudio es un área propia: sus pantallas ya no cuelgan de Contabilidad ni de Administración', () => {
+    expect(areaFromPathname('/estudio')).toBe('estudio');
+    for (const p of [
+      '/users',
+      '/users/new',
+      '/users/roles',
+      '/settings/firm',
+      '/settings/security',
+      '/settings/einvoice',
+      '/settings/fiscal-series',
+      '/settings/activity-configuration',
+      '/settings/birthday-card',
+      '/finance/activity-templates',
+      '/subscription-plans',
+      '/subscription-plans/new',
+    ]) {
+      expect(areaFromPathname(p), p).toBe('estudio');
+    }
+  });
+
+  it('el perfil y el cierre de sesión no son de ningún área', () => {
+    for (const p of ['/profile', '/logout']) {
       expect(areaFromPathname(p), p).toBeNull();
+    }
+  });
+
+  it('el menú de Estudio trae solo ajustes generales y la configuración de cada área', () => {
+    stubBrowser([
+      P.accessStudioArea,
+      P.settingsFirmView,
+      P.usersView,
+      P.rbacRolesView,
+      P.securityEventsView,
+      P.fiscalSeriesView,
+      P.financeCalendarView,
+      P.subscriptionPlansView,
+    ]);
+    const estudio = AREAS.find((a) => a.id === 'estudio')!;
+    const mods = getVisibleOperationalModules(estudio.moduleIds);
+    expect(mods.map((m) => m.label)).toEqual(['Estudio']);
+    const links = mods[0].entries.flatMap((e) => (e.type === 'link' ? [e] : e.items)).map((l) => l.to);
+    expect(links).toEqual([
+      '/settings/firm',
+      '/users',
+      '/users/roles',
+      '/settings/security',
+      '/settings/fiscal-series',
+      '/settings/einvoice',
+      '/settings/activity-configuration',
+      '/finance/activity-templates',
+      '/subscription-plans',
+      '/settings/birthday-card',
+    ]);
+    // Contabilidad y Administración ya no traen el bloque Estudio.
+    for (const id of ['contabilidad', 'administracion'] as const) {
+      const area = AREAS.find((a) => a.id === id)!;
+      expect(getVisibleOperationalModules(area.moduleIds).some((m) => m.id === 'studio'), id).toBe(false);
     }
   });
 
@@ -114,6 +169,10 @@ describe('áreas del ERP', () => {
     expect(getAccessibleAreas().map((a) => a.id)).toEqual(['contabilidad']);
     stubBrowser([P.accessAccounting, P.accessAdministration]);
     expect(getAccessibleAreas().map((a) => a.id)).toEqual(['contabilidad', 'administracion']);
+    stubBrowser([P.accessAccounting, P.accessAdministration, P.accessStudioArea]);
+    expect(getAccessibleAreas().map((a) => a.id)).toEqual(['contabilidad', 'administracion', 'estudio']);
+    stubBrowser([P.accessStudioArea]);
+    expect(getAccessibleAreas().map((a) => a.id)).toEqual(['estudio']);
     stubBrowser([P.accessAdministration]);
     expect(getAccessibleAreas().map((a) => a.id)).toEqual(['administracion']);
     stubBrowser([]);
@@ -153,21 +212,15 @@ describe('áreas del ERP', () => {
     expect(labels(accounting.moduleIds).length).toBeGreaterThan(1);
   });
 
-  it('quien administra ve «Estudio» aunque no tenga Finanzas ni Supervisores', () => {
-    stubBrowser([P.accessAdministration, P.usersView]);
-    expect(isStudioSectionVisible()).toBe(true);
-    stubBrowser([P.usersView]);
-    expect(isStudioSectionVisible()).toBe(false);
-  });
-
   it('en una pantalla transversal se mantiene el último área recordada, si aún puede entrar', () => {
     const local = stubBrowser([P.accessAccounting, P.accessAdministration]);
-    expect(resolveCurrentArea('/users')).toBe('contabilidad');
+    expect(resolveCurrentArea('/profile')).toBe('contabilidad');
     rememberArea('administracion');
     expect(local[AREA_STORAGE_KEY]).toBe('administracion');
-    expect(resolveCurrentArea('/users')).toBe('administracion');
+    expect(resolveCurrentArea('/profile')).toBe('administracion');
     expect(resolveCurrentArea('/companies')).toBe('contabilidad');
+    expect(resolveCurrentArea('/users')).toBe('estudio');
     stubBrowser([P.accessAccounting], { [AREA_STORAGE_KEY]: 'administracion' });
-    expect(resolveCurrentArea('/users')).toBe('contabilidad');
+    expect(resolveCurrentArea('/profile')).toBe('contabilidad');
   });
 });

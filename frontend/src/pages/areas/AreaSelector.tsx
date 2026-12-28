@@ -12,6 +12,7 @@ import './areaSelector.css';
 const AREA_ART: Record<string, string> = {
   contabilidad: '/home/iconos/contabilidad.svg',
   administracion: '/home/iconos/administracion.svg',
+  estudio: '/home/iconos/estudio.svg',
 };
 
 /**

@@ -3,6 +3,7 @@ export const P = {
   accessStudio: 'access.studio',
   accessAccounting: 'access.accounting',
   accessAdministration: 'access.administration',
+  accessStudioArea: 'access.study_area',
   adminCalendarView: 'admin.calendar_view',
   adminCalendarManage: 'admin.calendar_manage',
   adminBirthdaysView: 'admin.birthdays_view',

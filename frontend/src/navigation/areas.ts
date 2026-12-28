@@ -1,18 +1,21 @@
 /**
  * Áreas del ERP: la primera división de todo el sistema. Cada área agrupa módulos del menú lateral y tiene su
- * propio Home. Hoy hay dos: Contabilidad (todo lo desarrollado hasta ahora) y Administración (en construcción).
+ * propio Home. Hoy hay tres: Contabilidad (todo lo desarrollado hasta ahora), Administración (en construcción) y
+ * Estudio (ajustes generales del estudio y configuración de cada área).
  *
  * Las URLs de las pantallas existentes NO cambian: el área de una ruta se deduce de a qué módulo del menú pertenece
  * (ver `areaFromPathname`). Las pantallas nuevas de Administración irán bajo `/administracion/…`.
  *
- * «Estudio» (usuarios, roles, configuración…) no es de ningún área: se ofrece en las dos.
+ * Cada área es independiente: tiene sus módulos, su Inicio y sus permisos. «Estudio» es el área de los ajustes que
+ * valen para todo el estudio (datos, usuarios, roles, seguridad, facturación) y de la configuración de cada área;
+ * ya no se mezcla dentro de Contabilidad ni de Administración.
  */
 
 import { P } from '../rbac/codes';
 import { auth } from '../services/auth';
 import { resolveSidebarModuleIdFromPathname, type OperationalModuleId } from './sidebarConfig';
 
-export type AreaId = 'contabilidad' | 'administracion';
+export type AreaId = 'contabilidad' | 'administracion' | 'estudio';
 
 export type AreaConfig = {
   id: AreaId;
@@ -53,6 +56,16 @@ export const AREAS: AreaConfig[] = [
     // Orden del menú de Administración. Cada módulo es de una sola área (el «Recursos» de Administración es otro módulo).
     moduleIds: ['adminResources', 'incorporation', 'pos', 'accountingFiles', 'adminFinance'],
   },
+  {
+    id: 'estudio',
+    label: 'Estudio',
+    description: 'Ajustes generales del estudio: datos, usuarios, roles, seguridad, facturación y la configuración de cada área.',
+    icon: 'fas fa-building-columns',
+    home: '/estudio',
+    permission: P.accessStudioArea,
+    ready: true,
+    moduleIds: ['studio'],
+  },
 ];
 
 /** Primer tramo de las rutas de Contabilidad (todo lo que existía antes de separar áreas, salvo Estudio). */
@@ -63,6 +76,9 @@ const ACCOUNTING_ROUTE_ROOTS = [
 
 /** Primer tramo de las rutas de Administración que no cuelgan de un enlace del menú (detalle de una venta, etc.). */
 const ADMIN_ROUTE_ROOTS = ['pos'];
+
+/** Primer tramo de las rutas del Estudio que no cuelgan de un enlace del menú (formularios de usuario o de plan, etc.). */
+const STUDIO_ROUTE_ROOTS = ['users', 'settings', 'subscription-plans'];
 
 export const AREA_STORAGE_KEY = 'zc.area';
 
@@ -80,8 +96,8 @@ export function getAccessibleAreas(): AreaConfig[] {
 }
 
 /**
- * Área dueña de un módulo del menú. null para «Estudio» (transversal) y para los módulos que comparten varias áreas
- * (Recursos): en esas pantallas se mantiene el área en la que la persona ya estaba.
+ * Área dueña de un módulo del menú. null para los módulos que comparten varias áreas: en esas pantallas se mantiene
+ * el área en la que la persona ya estaba.
  */
 export function areaOfModule(moduleId: string | null): AreaId | null {
   if (!moduleId) return null;
@@ -90,7 +106,7 @@ export function areaOfModule(moduleId: string | null): AreaId | null {
 }
 
 /**
- * Área a la que pertenece una ruta, o null si es transversal (Estudio, perfil…) o desconocida.
+ * Área a la que pertenece una ruta, o null si es transversal (perfil…) o desconocida.
  * `/contabilidad` y `/administracion` (y lo que cuelga de ellas) son de su área; el resto se deduce del módulo
  * del menú que la contiene.
  */
@@ -101,15 +117,15 @@ export function areaFromPathname(pathname: string): AreaId | null {
   }
   if (p === '/') return null;
   const moduleId = resolveSidebarModuleIdFromPathname(p);
-  if (moduleId === 'studio') return null;
   if (moduleId) return areaOfModule(moduleId);
   // Rutas que no cuelgan de ningún enlace del menú (detalles, formularios…): se deduce por su primer tramo.
   const root = p.split('/')[1] ?? '';
   if (ADMIN_ROUTE_ROOTS.includes(root)) return 'administracion';
+  if (STUDIO_ROUTE_ROOTS.includes(root)) return 'estudio';
   return ACCOUNTING_ROUTE_ROOTS.includes(root) ? 'contabilidad' : null;
 }
 
-/** Última área en la que estuvo la persona (para las pantallas que no son de ninguna área, como Usuarios). */
+/** Última área en la que estuvo la persona (para las pantallas que no son de ninguna área, como el perfil). */
 export function readRememberedArea(): AreaId | null {
   try {
     const v = window.localStorage.getItem(AREA_STORAGE_KEY);

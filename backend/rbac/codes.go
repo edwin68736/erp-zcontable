@@ -9,6 +9,9 @@ const (
 	AccessAccounting = "access.accounting"
 	// AccessAdministration entrar al área Administración (gestión interna del estudio; en construcción).
 	AccessAdministration = "access.administration"
+	// AccessStudioArea entrar al área Estudio: ajustes generales del estudio (datos, usuarios, roles, seguridad, facturación)
+	// y la configuración de cada área. Es un área independiente de Contabilidad y de Administración.
+	AccessStudioArea = "access.study_area"
 
 	// Área Administración: calendario propio (independiente del contable) y control de cumpleaños de gerentes.
 	AdminCalendarView   = "admin.calendar_view"

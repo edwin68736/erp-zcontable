@@ -1,11 +1,8 @@
 import {
   OPERATIONAL_MODULES,
   type OperationalModuleId,
-  STUDIO_SECTION,
   filterSidebarEntries,
   isOperationalModuleVisible,
-  isSidebarLinkVisible,
-  isStudioSectionVisible,
   type SidebarLinkItem,
 } from './sidebarConfig';
 
@@ -21,7 +18,7 @@ export type HomeSection = {
  * reusa `isOperationalModuleVisible`/`filterSidebarEntries` (en vez de reimplementar el filtro acá)
  * para que el gate adicional por módulo (`moduleGatePermission`, ej. "Supervisores" solo visible
  * para quien aprueba declaraciones) también aplique en el home, no solo en el sidebar.
- * Con `allowed`, solo los módulos del área indicada (Estudio, que es transversal, se ofrece siempre).
+ * Con `allowed`, solo los módulos del área indicada (cada área, Estudio incluido, trae los suyos).
  */
 export function getHomeSections(allowed?: readonly OperationalModuleId[]): HomeSection[] {
   const sections: HomeSection[] = [];
@@ -40,16 +37,6 @@ export function getHomeSections(allowed?: readonly OperationalModuleId[]): HomeS
     if (items.length > 0) {
       sections.push({ id: mod.id, label: mod.label, icon: mod.icon, items });
     }
-  }
-
-  const studioItems = isStudioSectionVisible() ? STUDIO_SECTION.items.filter((l) => isSidebarLinkVisible(l)) : [];
-  if (studioItems.length > 0) {
-    sections.push({
-      id: STUDIO_SECTION.id,
-      label: STUDIO_SECTION.label,
-      icon: STUDIO_SECTION.icon,
-      items: studioItems,
-    });
   }
 
   return sections;

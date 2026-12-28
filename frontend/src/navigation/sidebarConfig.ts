@@ -1,7 +1,7 @@
 /**
  * Configuración única del menú lateral.
  * - 5 módulos operativos (slots fijos): el primero es Finanzas (implementado); 2–5 son placeholders enlazables.
- * - Sección "Estudio": ajustes globales del tenant (configuración, usuarios); no cuenta como módulo operativo ERP.
+ * - Área "Estudio": ajustes generales del estudio (datos, usuarios, roles, seguridad) y la configuración de cada área.
  *
  * Al añadir pantallas a un módulo nuevo, editar solo este archivo (y rutas en App.tsx).
  */
@@ -58,7 +58,8 @@ export type OperationalModuleId =
   | 'adminResources'
   | 'incorporation'
   | 'accountingFiles'
-  | 'adminFinance';
+  | 'adminFinance'
+  | 'studio';
 
 export type OperationalModuleConfig = {
   id: OperationalModuleId;
@@ -111,6 +112,7 @@ export const COMING_SOON_BY_OPERATIONAL_ID: Record<
     | 'incorporation'
     | 'accountingFiles'
     | 'adminFinance'
+    | 'studio'
   >,
   { slug: ComingSoonModuleSlug }
 > = {
@@ -494,46 +496,50 @@ export const OPERATIONAL_MODULES: OperationalModuleConfig[] = [
     icon: 'fas fa-puzzle-piece',
     entries: [],
   },
+  {
+    // Área Estudio: ajustes generales del estudio y la configuración de cada área. Es un área independiente
+    // (ver navigation/areas.ts); las URLs de sus pantallas no cambian.
+    id: 'studio',
+    label: 'Estudio',
+    icon: 'fas fa-building-columns',
+    entries: [
+      {
+        type: 'group',
+        label: 'General',
+        items: [
+          { to: '/settings/firm', icon: 'fas fa-gear', label: 'Configuración', permission: P.settingsFirmView },
+          { to: '/users', icon: 'fas fa-users-cog', label: 'Usuarios', permission: P.usersView },
+          { to: '/users/roles', icon: 'fas fa-user-shield', label: 'Roles y permisos', permission: P.rbacRolesView },
+          { to: '/settings/security', icon: 'fas fa-shield-halved', label: 'Seguridad', permission: P.securityEventsView },
+        ],
+      },
+      {
+        type: 'group',
+        label: 'Facturación',
+        items: [
+          { to: '/settings/fiscal-series', icon: 'fas fa-list-ol', label: 'Series y correlativos', permission: P.fiscalSeriesView },
+          { to: '/settings/einvoice', icon: 'fas fa-file-invoice', label: 'Facturación electrónica', permission: P.settingsFirmView },
+        ],
+      },
+      {
+        type: 'group',
+        label: 'Configuración de Contabilidad',
+        items: [
+          { to: '/settings/activity-configuration', icon: 'fas fa-sliders', label: 'Parametrización de actividades', permission: P.settingsFirmView },
+          { to: '/finance/activity-templates', icon: 'fas fa-list-check', label: 'Catálogo de actividades', permission: P.financeCalendarView },
+          { to: '/subscription-plans', icon: 'fas fa-layer-group', label: 'Planes', permission: P.subscriptionPlansView },
+        ],
+      },
+      {
+        type: 'group',
+        label: 'Configuración de Administración',
+        items: [
+          { to: '/settings/birthday-card', icon: 'fas fa-cake-candles', label: 'Tarjeta de cumpleaños', permission: P.settingsFirmView },
+        ],
+      },
+    ],
+  },
 ];
-
-/** Ajustes globales del estudio (no módulo operativo contable) */
-export const STUDIO_SECTION = {
-  id: 'studio' as const,
-  label: 'Estudio',
-  icon: 'fas fa-building-columns',
-  items: [
-    { to: '/settings/firm', icon: 'fas fa-gear', label: 'Configuración', permission: P.settingsFirmView },
-    {
-      to: '/settings/activity-configuration',
-      icon: 'fas fa-sliders',
-      label: 'Parametrización de actividades',
-      permission: P.settingsFirmView,
-    },
-    { to: '/settings/birthday-card', icon: 'fas fa-cake-candles', label: 'Tarjeta de cumpleaños', permission: P.settingsFirmView },
-    { to: '/users', icon: 'fas fa-users-cog', label: 'Usuarios', permission: P.usersView },
-    { to: '/settings/security', icon: 'fas fa-shield-halved', label: 'Seguridad', permission: P.securityEventsView },
-    { to: '/users/roles', icon: 'fas fa-user-shield', label: 'Roles y permisos', permission: P.rbacRolesView },
-    {
-      to: '/settings/fiscal-series',
-      icon: 'fas fa-list-ol',
-      label: 'Series y correlativos',
-      permission: P.fiscalSeriesView,
-    },
-    {
-      to: '/settings/einvoice',
-      icon: 'fas fa-file-invoice',
-      label: 'Facturación electrónica',
-      permission: P.settingsFirmView,
-    },
-    {
-      to: '/finance/activity-templates',
-      icon: 'fas fa-list-check',
-      label: 'Catálogo de actividades',
-      permission: P.financeCalendarView,
-    },
-    { to: '/subscription-plans', icon: 'fas fa-layer-group', label: 'Planes', permission: P.subscriptionPlansView },
-  ] satisfies SidebarLinkItem[],
-};
 
 export function isComingSoonSlug(value: string): value is ComingSoonModuleSlug {
   return (COMING_SOON_MODULE_SLUGS as readonly string[]).includes(value);
@@ -574,24 +580,8 @@ export function getVisibleOperationalModules(allowed?: readonly OperationalModul
   return mods.filter((m) => isOperationalModuleVisible(m));
 }
 
-/**
- * "Estudio" son ajustes globales del tenant — además del permiso propio de cada link, exige que el
- * usuario tenga alcance real en Finanzas del estudio o Supervisores. Sin esto, un link como
- * "Catálogo de actividades" (gateado por financeCalendarView, el MISMO permiso que el Calendario de
- * Recursos) hacía aparecer todo el bloque "Estudio" para un rol Asistente que solo tiene acceso a
- * Recursos — Asistente no debe ver "Estudio" en absoluto.
- */
-export function isStudioSectionVisible(): boolean {
-  if (!STUDIO_SECTION.items.some((l) => isSidebarLinkVisible(l))) return false;
-  // Quien administra el estudio la ve aunque no tenga Finanzas ni Supervisores (p. ej. entra solo a Administración).
-  if (auth.hasPermission(P.accessAdministration)) return true;
-  const financeMod = OPERATIONAL_MODULES.find((m) => m.id === 'finance');
-  const supervisorsMod = OPERATIONAL_MODULES.find((m) => m.id === 'supervisors');
-  return (!!financeMod && isOperationalModuleVisible(financeMod)) || (!!supervisorsMod && isOperationalModuleVisible(supervisorsMod));
-}
-
-/** Id usado en el acordeón del sidebar (5 operativos + Estudio) */
-export type SidebarAccordionId = OperationalModuleId | typeof STUDIO_SECTION.id;
+/** Id usado en el acordeón del sidebar (un bloque por módulo del área, incluido Estudio) */
+export type SidebarAccordionId = OperationalModuleId;
 
 type NavPathRow = {
   moduleId: SidebarAccordionId;
@@ -618,10 +608,6 @@ function collectNavPaths(): NavPathRow[] {
         }
       }
     }
-  }
-  for (const l of STUDIO_SECTION.items) {
-    const link = l as SidebarLinkItem;
-    rows.push({ moduleId: STUDIO_SECTION.id, path: normalizeNavPath(link.to), exact: link.exact });
   }
   return rows.sort((a, b) => b.path.length - a.path.length);
 }

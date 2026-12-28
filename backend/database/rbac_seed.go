@@ -63,6 +63,9 @@ func SeedRBAC(db *gorm.DB) error {
 	if err := backfillAreaAdministrationFacturacion(db); err != nil {
 		return err
 	}
+	if err := backfillAreaEstudio(db); err != nil {
+		return err
+	}
 	if err := backfillBooks(db); err != nil {
 		return err
 	}
@@ -525,6 +528,16 @@ func backfillAreaAdministration(db *gorm.DB) error {
 func backfillAreaAdministrationFacturacion(db *gorm.DB) error {
 	return backfillPermissionOnce(db, "rbac_area_administration_facturacion_v1", rbac.AccessAdministration,
 		[]string{rbac.SalesEmit, rbac.SalesHistory}, nil)
+}
+
+// backfillAreaEstudio «Entrar al área Estudio»: los ajustes generales del estudio (configuración, usuarios, roles,
+// seguridad) salieron de Contabilidad y de Administración a su propia área. Una sola vez, la reciben el Administrador y
+// todo rol (de sistema o propio) que ya usaba alguno de esos ajustes, para que nadie pierda su acceso; el Super usuario
+// ya lo tiene todo. El resto de los roles se asigna desde Roles y permisos.
+func backfillAreaEstudio(db *gorm.DB) error {
+	return backfillPermissionOnce(db, "rbac_area_estudio_v1", rbac.AccessStudioArea,
+		[]string{rbac.UsersView, rbac.RBACRolesView, rbac.SettingsFirmView, rbac.SettingsFirmUpdate, rbac.SecurityEventsView, rbac.SecurityDevicesManage},
+		[]string{rbac.RoleAdministrador})
 }
 
 // backfillAdminCalendarBirthdays calendario de Administración y control de cumpleaños: una sola vez, solo para el

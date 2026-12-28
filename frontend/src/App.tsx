@@ -144,6 +144,7 @@ function App() {
             <Route index element={<AreaSelector />} />
             <Route path="contabilidad" element={guard(P.accessAccounting, <Home area="contabilidad" />)} />
             <Route path="administracion" element={guard(P.accessAdministration, <Home area="administracion" />)} />
+            <Route path="estudio" element={guard(P.accessStudioArea, <Home area="estudio" />)} />
             <Route path="administracion/recursos/calendario" element={guard(P.adminCalendarView, <AdminCalendarPage />)} />
             <Route path="administracion/recursos/cumpleanos" element={guard(P.adminBirthdaysView, <AdminBirthdaysPage />)} />
             <Route path="administracion/archivos-contables" element={guard(P.booksView, <BooksPage />)} />

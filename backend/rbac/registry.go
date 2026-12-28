@@ -194,6 +194,7 @@ var registryDefs = []PermDef{
 	{AccessStudio, ModEstudio, "Alcance del estudio", "Ver TODAS las empresas del estudio (ignora el filtro por asignación)"},
 	{AccessAccounting, ModEstudio, "Áreas del estudio", "Entrar al área Contabilidad"},
 	{AccessAdministration, ModEstudio, "Áreas del estudio", "Entrar al área Administración"},
+	{AccessStudioArea, ModEstudio, "Áreas del estudio", "Entrar al área Estudio (ajustes generales y configuración de cada área)"},
 
 	// ───────────── Administración ─────────────
 	{AdminCalendarView, ModAdministracion, "Calendario", "Ver el calendario de Administración"},
@@ -247,7 +248,7 @@ var supervisorDeny = []string{
 
 // contadorDeny lo que NO tiene Contador (además de todo el módulo supervisores, ver contadorCodes).
 var contadorDeny = []string{
-	AccessStudio, AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog,
+	AccessStudio, AccessStudioArea, AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog,
 	UsersView, UsersCreate, UsersUpdate, UsersDelete,
 	RBACRolesView, RBACRolesManage, RBACPermissionsCatalog,
 	SettingsFirmView, SettingsFirmUpdate, SettingsFirmUploadLogo, SettingsFirmUploadBankLogo, SettingsFirmUploadPaymentQR,
@@ -381,7 +382,7 @@ func administradorCodes() []string {
 // para poder diferenciarlos sin tocar Administrador si en el futuro hace falta.
 func gerenciaSupervisorCodes() []string {
 	deny := append([]string(nil), supervisorDeny...)
-	deny = append(deny, FinanceSunatDueDatesManage, SupervisorsPdt621ReceiveAny, SecurityEventsView, SecurityDevicesManage,
+	deny = append(deny, AccessStudioArea, FinanceSunatDueDatesManage, SupervisorsPdt621ReceiveAny, SecurityEventsView, SecurityDevicesManage,
 		AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog)
 	return codesExcept(deny)
 }
