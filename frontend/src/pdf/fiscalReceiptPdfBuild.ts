@@ -606,6 +606,12 @@ function applyReceiptPdfMetadata(doc: PDFDocument, receipt: PosSaleDetail) {
   const title = (receipt.number ?? '').trim() || `comprobante-${receipt.id}`;
   doc.setTitle(title);
   doc.setAuthor('ZContable');
+  // Fechas del archivo = fecha de emisión: el PDF de un comprobante sale idéntico byte a byte cada vez que se genera
+  // (pdf-lib pondría la hora actual y dos descargas del mismo comprobante diferirían).
+  const issued = new Date(receipt.issue_date ?? '');
+  const fixed = Number.isNaN(issued.getTime()) ? new Date(0) : issued;
+  doc.setCreationDate(fixed);
+  doc.setModificationDate(fixed);
 }
 
 function sellerName(receipt: PosSaleDetail): string {
