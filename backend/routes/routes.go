@@ -1,7 +1,10 @@
 package routes
 
 import (
+	"miappfiber/clientapi"
+	"miappfiber/config"
 	"miappfiber/controllers"
+	"miappfiber/database"
 	"miappfiber/middleware"
 	"miappfiber/rbac"
 	"miappfiber/services"
@@ -496,4 +499,8 @@ func Setup(app *fiber.App) {
 	// Cronograma OFICIAL de SUNAT (distinto del del estudio de arriba); mismos permisos: ver y editar (administrador).
 	api.Get("/finance/sunat-official-due-dates", middleware.RequirePermission(rbac.FinanceSunatDueDatesView), sunatOfficialDueDateCtrl.ListAPI)
 	api.Put("/finance/sunat-official-due-dates", middleware.RequirePermission(rbac.FinanceSunatDueDatesManage), sunatOfficialDueDateCtrl.UpdateAPI)
+
+	// Accesos de clientes a la app Android (ÚNICO permiso client_access.manage). Son rutas del personal: solo escriben en las
+	// tablas client_*; la API que usa el cliente vive aparte en /api/client/v1 (clientapi.Wire, llamado desde main.go).
+	clientapi.RegisterStaffRoutes(api.Group("/client-access", middleware.RequirePermission(rbac.ClientAccessManage)), database.DB, config.AppConfig)
 }

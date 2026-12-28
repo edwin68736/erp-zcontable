@@ -54,6 +54,9 @@ func SeedRBAC(db *gorm.DB) error {
 	if err := backfillSecurityDevicesManage(db); err != nil {
 		return err
 	}
+	if err := backfillClientAccessManage(db); err != nil {
+		return err
+	}
 	if err := ensureDefaultRole(db); err != nil {
 		return err
 	}
@@ -464,5 +467,12 @@ func backfillSecurityEventsView(db *gorm.DB) error {
 // usuarios (Administrador y Super usuario por defecto).
 func backfillSecurityDevicesManage(db *gorm.DB) error {
 	return backfillPermissionOnce(db, "rbac_security_devices_manage_v1", rbac.SecurityDevicesManage,
+		[]string{rbac.UsersView}, nil)
+}
+
+// backfillClientAccessManage «Gestionar accesos de clientes a la app»: lo reciben los roles que ya podían administrar
+// usuarios (Administrador y Super usuario por defecto).
+func backfillClientAccessManage(db *gorm.DB) error {
+	return backfillPermissionOnce(db, "rbac_client_access_manage_v1", rbac.ClientAccessManage,
 		[]string{rbac.UsersView}, nil)
 }

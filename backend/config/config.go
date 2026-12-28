@@ -14,6 +14,8 @@ type Config struct {
 	DBPassword               string
 	DBName                   string
 	JWTSecret                string
+	// ClientJWTSecret firma los tokens de la app de clientes (módulo clientapi); distinto de JWTSecret a propósito.
+	ClientJWTSecret          string
 	ServerPort               string
 	StoragePath string
 }
@@ -32,6 +34,7 @@ func Load() error {
 		DBPassword:               getEnv("DB_PASSWORD", ""),
 		DBName:                   getEnv("DB_NAME", "erp_zcontable"),
 		JWTSecret:                getEnv("JWT_SECRET", "your-super-secret-key-change-in-production"),
+		ClientJWTSecret:          getEnv("CLIENT_JWT_SECRET", ""),
 		ServerPort:               getEnv("PORT", "3000"),
 		StoragePath: getEnv("STORAGE_PATH", "./storage"),
 	}

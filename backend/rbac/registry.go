@@ -175,6 +175,7 @@ var registryDefs = []PermDef{
 
 	{SecurityEventsView, ModEstudio, "Seguridad", "Ver la bitácora de seguridad (accesos, fallos y bloqueos)"},
 	{SecurityDevicesManage, ModEstudio, "Seguridad", "Administrar dispositivos de confianza y aprobar equipos nuevos"},
+	{ClientAccessManage, ModEstudio, "Accesos de clientes", "Gestionar los accesos de los clientes a la app (crear, restablecer, bloquear, vincular empresas)"},
 	{UsersView, ModEstudio, "Usuarios", "Ver usuarios"},
 	{UsersCreate, ModEstudio, "Usuarios", "Crear usuario"},
 	{UsersUpdate, ModEstudio, "Usuarios", "Editar usuario"},
@@ -243,6 +244,7 @@ var contadorDeny = []string{
 	FinanceSunatDueDatesManage,
 	CompanyCredentialsSolView, CompanyCredentialsInactiveView,
 	SecurityEventsView, SecurityDevicesManage,
+	ClientAccessManage,
 }
 
 // asistenteCodes lista cerrada del rol Asistente.
@@ -363,7 +365,7 @@ func administradorCodes() []string {
 // para poder diferenciarlos sin tocar Administrador si en el futuro hace falta.
 func gerenciaSupervisorCodes() []string {
 	deny := append([]string(nil), supervisorDeny...)
-	deny = append(deny, FinanceSunatDueDatesManage, SupervisorsPdt621ReceiveAny, SecurityEventsView, SecurityDevicesManage)
+	deny = append(deny, FinanceSunatDueDatesManage, SupervisorsPdt621ReceiveAny, SecurityEventsView, SecurityDevicesManage, ClientAccessManage)
 	return codesExcept(deny)
 }
 

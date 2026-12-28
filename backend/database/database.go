@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 
+	clientstore "miappfiber/clientapi/store"
 	"miappfiber/config"
 	"miappfiber/models"
 
@@ -44,7 +45,7 @@ func Connect() error {
 }
 
 func AutoMigrate() error {
-	return DB.AutoMigrate(
+	if err := DB.AutoMigrate(
 		&models.Module{},
 		&models.Permission{},
 		&models.Role{},
@@ -119,5 +120,9 @@ func AutoMigrate() error {
 		&models.FiscalDocumentSeries{},
 		&models.FiscalReceiptLine{},
 		&models.FiscalReceiptPayment{},
-	)
+	); err != nil {
+		return err
+	}
+	// Tablas client_* de la app de clientes (módulo clientapi; no dependen de models).
+	return DB.AutoMigrate(clientstore.Models()...)
 }

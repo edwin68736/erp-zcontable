@@ -161,6 +161,11 @@ const (
 	// alguien sin verificación en dos pasos y cambiar el modo. Por defecto Super usuario y Administrador.
 	SecurityDevicesManage = "security.devices_manage"
 
+	// ClientAccessManage gestionar los accesos de los clientes a la app Android: crear usuario, restablecer
+	// contraseña, desbloquear, vincular o quitar empresas y cerrar sesiones. Es el ÚNICO permiso del módulo: el cliente
+	// no tiene roles ni permisos. Por defecto Super usuario y Administrador.
+	ClientAccessManage = "client_access.manage"
+
 	// SecurityEventsView ver la bitácora de seguridad (inicios de sesión, fallos, bloqueos y cambios de contraseña).
 	// Por defecto lo tienen Super usuario y Administrador.
 	SecurityEventsView = "security.events_view"
