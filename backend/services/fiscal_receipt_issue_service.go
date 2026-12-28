@@ -29,15 +29,60 @@ type PaymentComprobanteIssueInput struct {
 
 // FiscalReceiptIssueService emite comprobantes y reserva correlativos locales.
 type FiscalReceiptIssueService struct {
-	series *FiscalDocumentSeriesService
-	receipt *FiscalReceiptService
+	series   *FiscalDocumentSeriesService
+	receipt  *FiscalReceiptService
+	einvoice *EInvoiceService
 }
 
 func NewFiscalReceiptIssueService() *FiscalReceiptIssueService {
 	return &FiscalReceiptIssueService{
-		series:  NewFiscalDocumentSeriesService(),
-		receipt: NewFiscalReceiptService(),
+		series:   NewFiscalDocumentSeriesService(),
+		receipt:  NewFiscalReceiptService(),
+		einvoice: NewEInvoiceService(),
 	}
+}
+
+// requireSeriesArea la serie de un comprobante debe ser del área que lo emite: cada área lleva sus series y no se mezclan.
+func requireSeriesArea(ser *models.FiscalDocumentSeries, area string) error {
+	want := models.NormalizeProductArea(area)
+	if models.NormalizeProductArea(ser.Area) != want {
+		return fmt.Errorf("la serie %s es de %s: use una serie de %s", ser.Series, areaLabel(ser.Area), areaLabel(want))
+	}
+	return nil
+}
+
+func areaLabel(a string) string {
+	if models.NormalizeProductArea(a) == models.ProductAreaAdministracion {
+		return "Administración"
+	}
+	return "Contabilidad"
+}
+
+// isElectronicSeries la serie envía sus facturas/boletas a SUNAT.
+func isElectronicSeries(ser *models.FiscalDocumentSeries) bool {
+	return ser != nil && ser.SendsToSunat && (ser.SunatCode == "01" || ser.SunatCode == "03")
+}
+
+// prepareElectronic valida, ANTES de reservar el correlativo, todo lo que SUNAT exige: que la facturación esté
+// habilitada y que el cliente sirva para ese tipo (factura con RUC; boleta de S/700 o más con DNI).
+func (s *FiscalReceiptIssueService) prepareElectronic(ser *models.FiscalDocumentSeries, customerNumber string, total float64) error {
+	if !isElectronicSeries(ser) {
+		return nil
+	}
+	if err := s.einvoice.EnsureReady(); err != nil {
+		return err
+	}
+	return ValidateEInvoiceCustomer(ser.SunatCode, customerNumber, total)
+}
+
+// applyElectronic marca el comprobante como electrónico (queda pendiente de envío) y congela los datos del cliente.
+func applyElectronic(rec *models.TukifacFiscalReceipt, ser *models.FiscalDocumentSeries, co *models.Company) {
+	if !isElectronicSeries(ser) {
+		return
+	}
+	rec.EInvoiceStatus = EInvoiceStatusPending
+	rec.CustomerDocType, _ = EInvoiceCustomerDoc(co.RUC)
+	rec.CustomerAddress = strings.TrimSpace(co.Address)
 }
 
 var fiscalPeruTZ = sync.OnceValue(func() *time.Location {
@@ -78,6 +123,9 @@ func (s *FiscalReceiptIssueService) IssueComprobanteFromPayment(paymentID uint, 
 		return nil, errors.New("pago no encontrado")
 	}
 
+	if err := requireSeriesArea(ser, pay.Area); err != nil {
+		return nil, err
+	}
 	if pay.Type != "applied" || len(pay.Allocations) == 0 {
 		return nil, errors.New("el pago debe estar aplicado con imputaciones a deudas")
 	}
@@ -86,7 +134,7 @@ func (s *FiscalReceiptIssueService) IssueComprobanteFromPayment(paymentID uint, 
 		return nil, ErrPaymentAlreadyHasReceipt
 	}
 	var yaVinculados int64
-	if err := database.DB.Model(&models.TukifacFiscalReceipt{}).Where("linked_payment_id = ?", pay.ID).Count(&yaVinculados).Error; err != nil {
+	if err := database.DB.Model(&models.TukifacFiscalReceipt{}).Where("linked_payment_id = ? AND annulled_by_receipt_id IS NULL", pay.ID).Count(&yaVinculados).Error; err != nil {
 		return nil, err
 	}
 	if yaVinculados > 0 {
@@ -116,11 +164,6 @@ func (s *FiscalReceiptIssueService) IssueComprobanteFromPayment(paymentID uint, 
 		return nil, err
 	}
 
-	fullNumber, _, err := s.series.ReserveNextNumber(ser.ID)
-	if err != nil {
-		return nil, err
-	}
-
 	// Emisión interna = fecha de registro del pago (no la fecha en que ocurrió el pago).
 	issueDate := pay.CreatedAt
 	if issueDate.IsZero() {
@@ -136,16 +179,6 @@ func (s *FiscalReceiptIssueService) IssueComprobanteFromPayment(paymentID uint, 
 	customerName := strings.TrimSpace(co.BusinessName)
 	if customerName == "" {
 		customerName = "-"
-	}
-
-	externalID := fmt.Sprintf("local-pay%d-%s", pay.ID, fullNumber)
-	var existing models.TukifacFiscalReceipt
-	err = database.DB.Where("external_id = ?", externalID).First(&existing).Error
-	if err == nil {
-		return nil, fmt.Errorf("ya existe un comprobante con referencia %s", externalID)
-	}
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
 	}
 
 	lines := BuildReceiptLinesFromPayment(&pay)
@@ -191,28 +224,46 @@ func (s *FiscalReceiptIssueService) IssueComprobanteFromPayment(paymentID uint, 
 		}
 	}
 
-	rec := models.TukifacFiscalReceipt{
-		ExternalID:           externalID,
-		CompanyID:            co.ID,
-		DocumentTypeID:       docType,
-		Number:               fullNumber,
-		Total:                total,
-		Subtotal:             subtotal,
-		TaxAmount:            tax,
-		TotalDiscount:        discount,
-		IssueDate:            issueDate,
-		CustomerNumber:       strings.TrimSpace(co.RUC),
-		CustomerName:         customerName,
-		ReconciliationStatus: models.TukifacReceiptPending,
-		StateTypeDescription: "Emitido localmente",
-		Origin:               models.TukifacReceiptOriginIssuedLocal,
-		FiscalSeriesID:       &sid,
-		PaymentMethod:        pm,
-		PaymentReference:     strings.TrimSpace(pay.Reference),
-		DebtPaymentContextJSON: debtCtxJSON,
+	if err := s.prepareElectronic(ser, co.RUC, total); err != nil {
+		return nil, err
 	}
 
+	rec := models.TukifacFiscalReceipt{
+		CompanyID:              co.ID,
+		DocumentTypeID:         docType,
+		Total:                  total,
+		Subtotal:               subtotal,
+		TaxAmount:              tax,
+		TotalDiscount:          discount,
+		IssueDate:              issueDate,
+		CustomerNumber:         strings.TrimSpace(co.RUC),
+		CustomerName:           customerName,
+		ReconciliationStatus:   models.TukifacReceiptPending,
+		StateTypeDescription:   "Emitido localmente",
+		Origin:                 models.TukifacReceiptOriginIssuedLocal,
+		FiscalSeriesID:         &sid,
+		Area:                   models.NormalizeProductArea(pay.Area),
+		PaymentMethod:          pm,
+		PaymentReference:       strings.TrimSpace(pay.Reference),
+		DebtPaymentContextJSON: debtCtxJSON,
+	}
+	applyElectronic(&rec, ser, &co)
+
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
+		// El correlativo se reserva dentro de esta misma transacción: si algo falla, el número no se pierde.
+		fullNumber, _, e := s.series.ReserveNextNumberTx(tx, ser.ID)
+		if e != nil {
+			return e
+		}
+		rec.Number = fullNumber
+		rec.ExternalID = fmt.Sprintf("local-pay%d-%s", pay.ID, fullNumber)
+		var dup int64
+		if e := tx.Model(&models.TukifacFiscalReceipt{}).Where("external_id = ?", rec.ExternalID).Count(&dup).Error; e != nil {
+			return e
+		}
+		if dup > 0 {
+			return fmt.Errorf("ya existe un comprobante con referencia %s", rec.ExternalID)
+		}
 		// Con el pago bloqueado se vuelve a comprobar: dos emisiones simultáneas no pueden vincular dos comprobantes.
 		var locked models.Payment
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "fiscal_status").First(&locked, pay.ID).Error; e != nil {
@@ -222,7 +273,7 @@ func (s *FiscalReceiptIssueService) IssueComprobanteFromPayment(paymentID uint, 
 			return ErrPaymentAlreadyHasReceipt
 		}
 		var vinculadosAhora int64
-		if e := tx.Model(&models.TukifacFiscalReceipt{}).Where("linked_payment_id = ?", pay.ID).Count(&vinculadosAhora).Error; e != nil {
+		if e := tx.Model(&models.TukifacFiscalReceipt{}).Where("linked_payment_id = ? AND annulled_by_receipt_id IS NULL", pay.ID).Count(&vinculadosAhora).Error; e != nil {
 			return e
 		}
 		if vinculadosAhora > 0 {
@@ -263,6 +314,9 @@ func (s *FiscalReceiptIssueService) IssueComprobanteFromPayment(paymentID uint, 
 	if err != nil {
 		return nil, err
 	}
+	if rec.EInvoiceStatus == EInvoiceStatusPending {
+		s.einvoice.ProcessAsync(rec.ID)
+	}
 
 	detail, err := s.receipt.GetFiscalReceiptDetail(rec.ID)
 	if err != nil {
@@ -281,6 +335,7 @@ type PaymentWithComprobanteLine struct {
 	ProductName  string
 	Description  string
 	InternalCode string
+	ItemNote     string // nota opcional de la línea (varchar 255)
 	UnitTypeID   string
 	Quantity     float64
 	UnitPrice    float64
@@ -294,8 +349,10 @@ type PaymentWithComprobanteLine struct {
 // de una única transacción (Fase 4 Paso 2).
 type PaymentWithComprobanteInput struct {
 	CompanyID uint
-	Kind      string // boleta | factura | sale_note
-	SeriesID  uint
+	// Area del llamador (vacío = contabilidad). La serie elegida debe ser de esa misma área.
+	Area     string
+	Kind     string // boleta | factura | sale_note
+	SeriesID uint
 	// Origin: models.TukifacReceiptOriginIssuedLocal | TukifacReceiptOriginPOS | ... — decisión del
 	// llamador, esta función no asume ningún origen concreto (no depende de POS).
 	Origin string
@@ -402,6 +459,11 @@ func (s *FiscalReceiptIssueService) CreatePaymentWithComprobante(in PaymentWithC
 		return nil, fmt.Errorf("la serie seleccionada no corresponde al tipo %s (SUNAT %s)", kind, expectedSunat)
 	}
 
+	area := models.NormalizeProductArea(in.Area)
+	if err := requireSeriesArea(ser, area); err != nil {
+		return nil, err
+	}
+
 	var co models.Company
 	if err := database.DB.First(&co, in.CompanyID).Error; err != nil {
 		return nil, errors.New("empresa no encontrada")
@@ -429,6 +491,7 @@ func (s *FiscalReceiptIssueService) CreatePaymentWithComprobante(in PaymentWithC
 			ProductName:  ln.ProductName,
 			Description:  ln.Description,
 			InternalCode: ln.InternalCode,
+			ItemNote:     ln.ItemNote,
 			UnitTypeID:   ln.UnitTypeID,
 			Quantity:     ln.Quantity,
 			UnitPrice:    ln.UnitPrice,
@@ -442,6 +505,9 @@ func (s *FiscalReceiptIssueService) CreatePaymentWithComprobante(in PaymentWithC
 	subtotal, tax, total := sumLineTotals(lines)
 	if math.Abs(total-roundFiscalMoney(in.Amount)) > 0.03 {
 		return nil, errors.New("el total de las líneas no coincide con el monto del pago")
+	}
+	if err := s.prepareElectronic(ser, co.RUC, total); err != nil {
+		return nil, err
 	}
 
 	date := in.Date
@@ -459,20 +525,17 @@ func (s *FiscalReceiptIssueService) CreatePaymentWithComprobante(in PaymentWithC
 		customerName = "-"
 	}
 
-	// Fase 2.5: mismo mecanismo de correlativo ya existente (FOR UPDATE), en su propia transacción
-	// interna — igual que ya hace IssueComprobanteFromPayment (línea ~104 de este archivo). Si el
-	// resto de la operación falla después, el número reservado queda "quemado" (hueco en la
-	// secuencia, nunca reutilizado) — comportamiento preexistente y aceptado para correlativos
-	// fiscales, no introducido por esta función.
-	fullNumber, _, err := s.series.ReserveNextNumber(ser.ID)
-	if err != nil {
-		return nil, err
-	}
 	sid := ser.ID
 	purpose := in.Purpose
 
 	var rec models.TukifacFiscalReceipt
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
+		// El correlativo se reserva dentro de esta misma transacción: si algo falla, el número no se pierde
+		// (antes quedaba un hueco en la numeración).
+		fullNumber, _, e := s.series.ReserveNextNumberTx(tx, ser.ID)
+		if e != nil {
+			return e
+		}
 		pay := models.Payment{
 			CompanyID:    in.CompanyID,
 			DocumentID:   nil,
@@ -485,6 +548,7 @@ func (s *FiscalReceiptIssueService) CreatePaymentWithComprobante(in PaymentWithC
 			Description:  in.Description,
 			Notes:        in.Notes,
 			FiscalStatus: "linked",
+			Area:         area,
 		}
 		if e := tx.Create(&pay).Error; e != nil {
 			return e
@@ -511,11 +575,13 @@ func (s *FiscalReceiptIssueService) CreatePaymentWithComprobante(in PaymentWithC
 			Origin:               in.Origin,
 			IssuedByUserID:       in.IssuedByUserID,
 			FiscalSeriesID:       &sid,
+			Area:                 area,
 			PaymentMethod:        headerMethod,
 			PaymentReference:     headerRef,
 			Notes:                strings.TrimSpace(in.Notes),
 			LinkedPaymentID:      &pid,
 		}
+		applyElectronic(&rec, ser, &co)
 		if saleClientRef != "" {
 			rec.SaleClientRef = &saleClientRef
 		}
@@ -550,6 +616,9 @@ func (s *FiscalReceiptIssueService) CreatePaymentWithComprobante(in PaymentWithC
 			}
 		}
 		return nil, err
+	}
+	if rec.EInvoiceStatus == EInvoiceStatusPending {
+		s.einvoice.ProcessAsync(rec.ID)
 	}
 
 	detail, err := s.receipt.GetFiscalReceiptDetail(rec.ID)

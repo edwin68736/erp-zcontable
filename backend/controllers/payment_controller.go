@@ -48,6 +48,7 @@ func (ctrl *PaymentController) ListAPI(c fiber.Ctx) error {
 		}
 	}
 	params.Type = c.Query("type", "")
+	params.Area = areaParam(c)
 	pageStr := c.Query("page", "")
 	perPageStr := c.Query("per_page", "")
 	if fromStr := c.Query("date_from", ""); fromStr != "" {
@@ -130,6 +131,7 @@ func (ctrl *PaymentController) ListAPI(c fiber.Ctx) error {
 // no un listado operativo) — nunca comparte código con ListAPI/ListPaged del listado activo.
 func (ctrl *PaymentController) ListVoidedAPI(c fiber.Ctx) error {
 	var params services.PaymentVoidedListParams
+	params.Area = areaParam(c)
 	if companyIDStr := c.Query("company_id"); companyIDStr != "" {
 		if id, err := strconv.ParseUint(companyIDStr, 10, 32); err == nil {
 			params.CompanyID = uint(id)
@@ -429,6 +431,9 @@ func (ctrl *PaymentController) UpdateAPI(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "ID inválido"})
 	}
+	if msg := paymentOutsideContabilidad(uint(id)); msg != "" {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": msg})
+	}
 
 	if !hasStudioScope(c) {
 		userID, err := getUserID(c)
@@ -465,6 +470,9 @@ func (ctrl *PaymentController) DeleteAPI(c fiber.Ctx) error {
 	id, err := strconv.ParseUint(c.Params("id"), 10, 32)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "ID inválido"})
+	}
+	if msg := paymentOutsideContabilidad(uint(id)); msg != "" {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": msg})
 	}
 
 	if !hasStudioScope(c) {

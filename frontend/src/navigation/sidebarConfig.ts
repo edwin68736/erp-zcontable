@@ -45,7 +45,20 @@ export type SidebarFlatLink = {
 export type SidebarModuleEntry = SidebarGroup | SidebarFlatLink;
 
 /** IDs estables para permisos / telemetría futura */
-export type OperationalModuleId = 'global' | 'finance' | 'supervisors' | 'assistant' | 'pos' | 'tools' | 'module4' | 'module5';
+export type OperationalModuleId =
+  | 'global'
+  | 'finance'
+  | 'supervisors'
+  | 'assistant'
+  | 'pos'
+  | 'accountingSales'
+  | 'tools'
+  | 'module4'
+  | 'module5'
+  | 'adminResources'
+  | 'incorporation'
+  | 'accountingFiles'
+  | 'adminFinance';
 
 export type OperationalModuleConfig = {
   id: OperationalModuleId;
@@ -85,12 +98,41 @@ export const PLACEHOLDER_PAGE_COPY: Record<ComingSoonModuleSlug, { title: string
 
 /** Mapeo estable id operativo → slug URL (p. ej. permisos o analytics) */
 export const COMING_SOON_BY_OPERATIONAL_ID: Record<
-  Exclude<OperationalModuleId, 'finance' | 'supervisors' | 'assistant' | 'pos' | 'tools' | 'global'>,
+  Exclude<
+    OperationalModuleId,
+    | 'finance'
+    | 'supervisors'
+    | 'assistant'
+    | 'pos'
+    | 'accountingSales'
+    | 'tools'
+    | 'global'
+    | 'adminResources'
+    | 'incorporation'
+    | 'accountingFiles'
+    | 'adminFinance'
+  >,
   { slug: ComingSoonModuleSlug }
 > = {
   module4: { slug: 'module-4' },
   module5: { slug: 'module-5' },
 };
+
+/** Pantallas «En construcción» de Administración: /administracion/:slug (ver pages/AdminSectionPlaceholder.tsx). */
+export const ADMIN_SECTIONS: Record<string, { title: string; moduleId: OperationalModuleId }> = {
+  'constitucion-empresas': { title: 'Constitución de empresas', moduleId: 'incorporation' },
+  finanzas: { title: 'Finanzas', moduleId: 'adminFinance' },
+};
+
+function adminPlaceholderModule(id: OperationalModuleId, label: string, icon: string): OperationalModuleConfig {
+  const slug = Object.keys(ADMIN_SECTIONS).find((k) => ADMIN_SECTIONS[k].moduleId === id) ?? id;
+  return {
+    id,
+    label,
+    icon,
+    entries: [{ type: 'group', label, items: [{ to: `/administracion/${slug}`, icon, label, public: true }] }],
+  };
+}
 
 export const OPERATIONAL_MODULES: OperationalModuleConfig[] = [
   {
@@ -142,6 +184,27 @@ export const OPERATIONAL_MODULES: OperationalModuleConfig[] = [
         type: 'group',
         label: 'Informes',
         items: [{ to: '/reports/financial', icon: 'fas fa-chart-line', label: 'Reportes', permission: P.reportsFinancialView }],
+      },
+      {
+        type: 'group',
+        label: 'Catálogo',
+        items: [{ to: '/products', icon: 'fas fa-box-open', label: 'Productos y servicios', permission: P.productsView }],
+      },
+    ],
+  },
+  {
+    // Ventas de Contabilidad: punto de venta propio, con sus series y su catálogo (el de Administración es el módulo «pos»).
+    id: 'accountingSales',
+    label: 'Ventas',
+    icon: 'fas fa-cash-register',
+    entries: [
+      {
+        type: 'group',
+        label: 'Punto de venta',
+        items: [
+          { to: '/ventas', icon: 'fas fa-bolt', label: 'Nueva venta', exact: true, permission: P.salesEmit },
+          { to: '/ventas/historial', icon: 'fas fa-receipt', label: 'Mis comprobantes', permission: P.salesHistory },
+        ],
       },
     ],
   },
@@ -343,6 +406,7 @@ export const OPERATIONAL_MODULES: OperationalModuleConfig[] = [
     ],
   },
   {
+    // Ventas (punto de venta): pertenece al área Administración.
     id: 'pos',
     label: 'Ventas',
     icon: 'fas fa-cash-register',
@@ -351,12 +415,54 @@ export const OPERATIONAL_MODULES: OperationalModuleConfig[] = [
         type: 'group',
         label: 'Punto de venta',
         items: [
-          { to: '/pos', icon: 'fas fa-bolt', label: 'Nueva venta', exact: true, permission: P.salesEmit },
-          { to: '/pos/history', icon: 'fas fa-receipt', label: 'Mis comprobantes', permission: P.salesHistory },
+          { to: '/administracion/ventas', icon: 'fas fa-bolt', label: 'Nueva venta', exact: true, permission: P.salesEmit },
+          { to: '/administracion/ventas/historial', icon: 'fas fa-receipt', label: 'Mis comprobantes', permission: P.salesHistory },
+        ],
+      },
+      {
+        type: 'group',
+        label: 'Catálogo',
+        items: [{ to: '/administracion/productos', icon: 'fas fa-box-open', label: 'Productos y servicios', permission: P.productsView }],
+      },
+    ],
+  },
+  // ---- Módulos del área Administración. Todas sus rutas empiezan con /administracion y sus pantallas son propias ----
+  {
+    // Recursos de Administración: NO es el de Contabilidad (otras pantallas, otros datos, otros permisos).
+    id: 'adminResources',
+    label: 'Recursos',
+    icon: 'fas fa-globe',
+    entries: [
+      {
+        type: 'group',
+        label: 'Recursos',
+        items: [
+          { to: '/administracion/recursos/calendario', icon: 'fas fa-calendar-days', label: 'Calendario', permission: P.adminCalendarView },
+          { to: '/administracion/recursos/cumpleanos', icon: 'fas fa-cake-candles', label: 'Cumpleaños', permission: P.adminBirthdaysView },
         ],
       },
     ],
   },
+  // Aún sin funciones: cada uno abre una pantalla «En construcción».
+  adminPlaceholderModule('incorporation', 'Constitución de empresas', 'fas fa-landmark'),
+  {
+    // Archivos contables: inventario de libros de las empresas, con código de barras, entregas y devoluciones.
+    id: 'accountingFiles',
+    label: 'Archivos contables',
+    icon: 'fas fa-folder-open',
+    entries: [
+      {
+        type: 'group',
+        label: 'Archivos contables',
+        items: [
+          { to: '/administracion/archivos-contables', icon: 'fas fa-book', label: 'Libros', exact: true, permission: P.booksView },
+          { to: '/administracion/archivos-contables/entregas', icon: 'fas fa-hand-holding', label: 'Entregas y devoluciones', permission: P.booksView },
+          { to: '/administracion/archivos-contables/tipos', icon: 'fas fa-tags', label: 'Tipos de libro', permission: P.booksCatalog },
+        ],
+      },
+    ],
+  },
+  adminPlaceholderModule('adminFinance', 'Finanzas', 'fas fa-piggy-bank'),
   {
     // Herramientas: consultas y utilidades (SIRE, RH, ITF, tipo de cambio…). Por ahora sin permisos: las ve
     // cualquier usuario autenticado y cada una muestra "En construcción" (ver toolsConfig.ts).
@@ -403,6 +509,7 @@ export const STUDIO_SECTION = {
       label: 'Parametrización de actividades',
       permission: P.settingsFirmView,
     },
+    { to: '/settings/birthday-card', icon: 'fas fa-cake-candles', label: 'Tarjeta de cumpleaños', permission: P.settingsFirmView },
     { to: '/users', icon: 'fas fa-users-cog', label: 'Usuarios', permission: P.usersView },
     { to: '/settings/security', icon: 'fas fa-shield-halved', label: 'Seguridad', permission: P.securityEventsView },
     { to: '/users/roles', icon: 'fas fa-user-shield', label: 'Roles y permisos', permission: P.rbacRolesView },
@@ -413,13 +520,18 @@ export const STUDIO_SECTION = {
       permission: P.fiscalSeriesView,
     },
     {
+      to: '/settings/einvoice',
+      icon: 'fas fa-file-invoice',
+      label: 'Facturación electrónica',
+      permission: P.settingsFirmView,
+    },
+    {
       to: '/finance/activity-templates',
       icon: 'fas fa-list-check',
       label: 'Catálogo de actividades',
       permission: P.financeCalendarView,
     },
     { to: '/subscription-plans', icon: 'fas fa-layer-group', label: 'Planes', permission: P.subscriptionPlansView },
-    { to: '/products', icon: 'fas fa-box-open', label: 'Productos', permission: P.productsView },
   ] satisfies SidebarLinkItem[],
 };
 
@@ -453,8 +565,13 @@ export function isOperationalModuleVisible(mod: OperationalModuleConfig): boolea
   return filterSidebarEntries(mod.entries).length > 0;
 }
 
-export function getVisibleOperationalModules(): OperationalModuleConfig[] {
-  return OPERATIONAL_MODULES.filter(isOperationalModuleVisible);
+/** Módulos visibles para el usuario; con `allowed` solo los del área indicada (ver navigation/areas.ts). */
+export function getVisibleOperationalModules(allowed?: readonly OperationalModuleId[]): OperationalModuleConfig[] {
+  // Con `allowed` el orden del menú lo define el área (el de la lista), no el de OPERATIONAL_MODULES.
+  const mods = allowed
+    ? allowed.map((id) => OPERATIONAL_MODULES.find((m) => m.id === id)).filter((m): m is OperationalModuleConfig => !!m)
+    : OPERATIONAL_MODULES;
+  return mods.filter((m) => isOperationalModuleVisible(m));
 }
 
 /**
@@ -466,6 +583,8 @@ export function getVisibleOperationalModules(): OperationalModuleConfig[] {
  */
 export function isStudioSectionVisible(): boolean {
   if (!STUDIO_SECTION.items.some((l) => isSidebarLinkVisible(l))) return false;
+  // Quien administra el estudio la ve aunque no tenga Finanzas ni Supervisores (p. ej. entra solo a Administración).
+  if (auth.hasPermission(P.accessAdministration)) return true;
   const financeMod = OPERATIONAL_MODULES.find((m) => m.id === 'finance');
   const supervisorsMod = OPERATIONAL_MODULES.find((m) => m.id === 'supervisors');
   return (!!financeMod && isOperationalModuleVisible(financeMod)) || (!!supervisorsMod && isOperationalModuleVisible(supervisorsMod));

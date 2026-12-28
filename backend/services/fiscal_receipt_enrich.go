@@ -28,6 +28,8 @@ func FiscalDocumentKindLabel(documentTypeID string) string {
 		return "Factura"
 	case "03":
 		return "Boleta"
+	case "07":
+		return "Nota de crédito"
 	case "NV":
 		return "Nota de venta"
 	default:
@@ -67,6 +69,8 @@ func FiscalReceiptReconciliationLabel(status string) string {
 		return "Vinculado a pago"
 	case models.TukifacReceiptDiscarded:
 		return "Descartado"
+	case models.TukifacReceiptCreditNote:
+		return "Nota de crédito"
 	default:
 		return status
 	}
@@ -136,6 +140,9 @@ func EnrichFiscalReceipt(rec models.TukifacFiscalReceipt) FiscalReceiptEnriched 
 	case rec.ReconciliationStatus == models.TukifacReceiptDiscarded:
 		out.SettlementLinkStatus = "descartado"
 		out.SettlementLinkMessage = "Comprobante descartado"
+	case rec.ReconciliationStatus == models.TukifacReceiptCreditNote:
+		out.SettlementLinkStatus = "nota_credito"
+		out.SettlementLinkMessage = "Nota de crédito: no se vincula a liquidaciones ni a pagos"
 	case effID != nil:
 		out.SettlementLinkStatus = "vinculado"
 		if effNum != "" {

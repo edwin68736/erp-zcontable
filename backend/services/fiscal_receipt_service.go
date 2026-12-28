@@ -40,6 +40,8 @@ type FiscalReceiptListParams struct {
 	Number          string
 	TaxSettlementID *uint
 	NeedsSettlement bool
+	// Area: contabilidad | administracion; vacío = sin filtrar (los listados de cada área siempre la envían).
+	Area    string
 	Page            int
 	PerPage         int
 }
@@ -51,6 +53,9 @@ func buildFiscalReceiptListQuery(params FiscalReceiptListParams) *gorm.DB {
 	}
 	if o := strings.TrimSpace(params.Origin); o != "" {
 		q = q.Where("origin = ?", o)
+	}
+	if a := strings.TrimSpace(params.Area); a != "" {
+		q = q.Where("area = ?", models.NormalizeProductArea(a))
 	}
 	if params.CompanyID != nil && *params.CompanyID > 0 {
 		q = q.Where("company_id = ?", *params.CompanyID)
@@ -72,7 +77,8 @@ func buildFiscalReceiptListQuery(params FiscalReceiptListParams) *gorm.DB {
 	}
 	if params.NeedsSettlement {
 		q = q.Where(`
-			(tax_settlement_id IS NULL OR tax_settlement_id = 0)
+			reconciliation_status <> 'nota_credito' AND annulled_by_receipt_id IS NULL
+			AND (tax_settlement_id IS NULL OR tax_settlement_id = 0)
 			AND (
 				linked_payment_id IS NULL OR NOT EXISTS (
 					SELECT 1 FROM payments p
@@ -252,6 +258,9 @@ func (s *FiscalReceiptService) DiscardFiscalReceipt(receiptID uint) error {
 	}
 	if rec.ReconciliationStatus == models.TukifacReceiptLinked {
 		return errors.New("no se puede descartar un comprobante ya vinculado")
+	}
+	if rec.EInvoiceStatus != EInvoiceStatusNone && rec.EInvoiceStatus != EInvoiceStatusRejected {
+		return errors.New("un comprobante electrónico no se descarta: se corrige con una nota de crédito")
 	}
 	rec.ReconciliationStatus = models.TukifacReceiptDiscarded
 	rec.LinkedPaymentID = nil

@@ -1,3 +1,4 @@
+import './robot.css';
 import type { CSSProperties } from 'react';
 
 /** Robot de la página de Inicio. Se dibuja solo con CSS; su movimiento depende de --hm-x / --hm-y

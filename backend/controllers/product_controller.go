@@ -22,6 +22,7 @@ func (ctrl *ProductController) ListAPI(c fiber.Ctx) error {
 	q := c.Query("q", "")
 	kind := c.Query("kind", "")
 	active := c.Query("active", "")
+	area := c.Query("area", "")
 
 	page := 1
 	if v := c.Query("page", "1"); v != "" {
@@ -43,6 +44,7 @@ func (ctrl *ProductController) ListAPI(c fiber.Ctx) error {
 		Query:  q,
 		Kind:   kind,
 		Active: active,
+		Area:   area,
 	}
 
 	list, total, err := ctrl.svc.ListPaged(params, page, perPage)
@@ -107,6 +109,24 @@ func (ctrl *ProductController) UpdateAPI(c fiber.Ctx) error {
 	}
 	p, _ := ctrl.svc.GetByID(uint(id))
 	return c.JSON(p)
+}
+
+// CopyAPI copia productos de un catálogo (área) a otro. Cuerpo: {from, to, ids?}. Sin ids copia todos
+// los activos del origen. Lo ya copiado se omite.
+func (ctrl *ProductController) CopyAPI(c fiber.Ctx) error {
+	var body struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+		IDs  []uint `json:"ids"`
+	}
+	if err := c.Bind().Body(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Datos inválidos"})
+	}
+	res, err := ctrl.svc.CopyToArea(body.From, body.To, body.IDs)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(res)
 }
 
 func (ctrl *ProductController) DeleteAPI(c fiber.Ctx) error {

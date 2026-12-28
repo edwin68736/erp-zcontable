@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { auth } from '../services/auth';
 import { P } from '../rbac/codes';
 import { posSalesService } from '../services/posSales';
-import { productsService, type Product } from '../services/products';
+import { productsService, type Product, type ProductArea } from '../services/products';
 import { productLabel, productUnitPrice, sortProductsAlphabetically } from './productPickerUtils';
 
 type ProductPickerModalProps = {
@@ -12,9 +12,17 @@ type ProductPickerModalProps = {
   /** Se llama al elegir un producto (el modal no se cierra solo; el padre puede cerrarlo). */
   onPick: (p: Product) => void;
   title?: string;
+  /** Catálogo a mostrar: Ventas (Administración) usa el suyo; liquidaciones y comprobantes de pago, el de Contabilidad. */
+  area?: ProductArea;
 };
 
-const ProductPickerModal = ({ open, onClose, onPick, title = 'Catálogo de productos y servicios' }: ProductPickerModalProps) => {
+const ProductPickerModal = ({
+  open,
+  onClose,
+  onPick,
+  title = 'Catálogo de productos y servicios',
+  area = 'contabilidad',
+}: ProductPickerModalProps) => {
   const [qInput, setQInput] = useState('');
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<'all' | 'service' | 'product'>('all');
@@ -39,14 +47,16 @@ const ProductPickerModal = ({ open, onClose, onPick, title = 'Catálogo de produ
   const load = useCallback(async () => {
     setLoading(true);
     try {
+      // /pos/products solo devuelve el catálogo de Administración.
       const usePos =
-        auth.hasPermission(P.salesCatalogPick) && !auth.hasPermission(P.productsView);
+        area === 'administracion' && auth.hasPermission(P.salesCatalogPick) && !auth.hasPermission(P.productsView);
       const res = usePos
         ? await posSalesService.searchProducts(q, page)
         : await productsService.listPaged({
             q: q || undefined,
             kind: kind === 'all' ? undefined : kind,
             active: '1',
+            area,
             page,
             per_page: 200,
           });
@@ -58,7 +68,7 @@ const ProductPickerModal = ({ open, onClose, onPick, title = 'Catálogo de produ
     } finally {
       setLoading(false);
     }
-  }, [q, kind, page]);
+  }, [q, kind, page, area]);
 
   useEffect(() => {
     if (!open) return;
@@ -126,7 +136,7 @@ const ProductPickerModal = ({ open, onClose, onPick, title = 'Catálogo de produ
               Cargando…
             </div>
           ) : items.length === 0 ? (
-            <div className="py-12 text-center text-sm text-slate-500">No hay resultados. Ajuste la búsqueda o cree ítems en el módulo Productos.</div>
+            <div className="py-12 text-center text-sm text-slate-500">No hay resultados. Ajuste la búsqueda o cree ítems en el catálogo de productos.</div>
           ) : (
             <ul className="divide-y divide-slate-100">
               {items.map((p) => {

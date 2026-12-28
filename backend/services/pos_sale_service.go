@@ -22,6 +22,8 @@ type PosSaleLineInput struct {
 	Quantity    float64 `json:"quantity"`
 	UnitPrice   float64 `json:"unit_price"`
 	IsManual    bool    `json:"is_manual"`
+	// ItemNote: nota opcional de la línea (se imprime bajo la descripción). Máx. 255 caracteres.
+	ItemNote string `json:"item_note"`
 }
 
 // PosSalePaymentInput línea de pago en venta POS.
@@ -42,6 +44,9 @@ type PosSaleIssueInput struct {
 	PaymentMethod    string                `json:"payment_method"`
 	PaymentReference string                `json:"payment_reference"`
 	Notes            string                `json:"notes"`
+	// Area: de qué área es la venta (contabilidad | administracion). Vacío = administracion (compatibilidad).
+	// Define qué series y qué catálogo de productos se pueden usar.
+	Area string `json:"area,omitempty"`
 	// SaleClientRef (Fase 5 Paso 2A, opcional — compatibilidad hacia atrás): referencia de
 	// idempotencia generada por el cliente (POS Web/Android/Tauri) ANTES de enviar la venta. Si se
 	// envía y ya existe una venta con esa referencia para esta empresa, IssuePosSale devuelve esa
@@ -85,7 +90,7 @@ func splitIGVFromTotalWithIGV(totalWithIGV float64, rate float64) (base, igv flo
 	return base, igv
 }
 
-func (s *PosSaleService) computeLines(in []PosSaleLineInput, allowPriceEdit bool) ([]posLineComputed, float64, float64, float64, error) {
+func (s *PosSaleService) computeLines(in []PosSaleLineInput, allowPriceEdit bool, area string) ([]posLineComputed, float64, float64, float64, error) {
 	if len(in) == 0 {
 		return nil, 0, 0, 0, errors.New("agregue al menos un ítem")
 	}
@@ -99,6 +104,7 @@ func (s *PosSaleService) computeLines(in []PosSaleLineInput, allowPriceEdit bool
 		var snap models.FiscalReceiptLine
 		snap.SortOrder = i
 		snap.IGVRate = defaultIGVRate
+		snap.ItemNote = normalizePosItemNote(row.ItemNote)
 
 		if row.IsManual || row.ProductID == nil || *row.ProductID == 0 {
 			desc := strings.TrimSpace(row.Description)
@@ -127,6 +133,9 @@ func (s *PosSaleService) computeLines(in []PosSaleLineInput, allowPriceEdit bool
 			}
 			if !p.Active {
 				return nil, 0, 0, 0, fmt.Errorf("línea %d: producto inactivo", i+1)
+			}
+			if models.NormalizeProductArea(p.Area) != area {
+				return nil, 0, 0, 0, fmt.Errorf("línea %d: el producto es del catálogo de %s; use uno del catálogo de %s", i+1, areaLabel(models.NormalizeProductArea(p.Area)), areaLabel(area))
 			}
 			catalogPrice := productUnitPriceFromModel(&p)
 			unit := catalogPrice
@@ -174,6 +183,19 @@ func (s *PosSaleService) computeLines(in []PosSaleLineInput, allowPriceEdit bool
 		out = append(out, posLineComputed{line: snap})
 	}
 	return out, roundPosMoney(subtotal), roundPosMoney(tax), roundPosMoney(total), nil
+}
+
+// posItemNoteMaxLen coincide con la columna fiscal_receipt_lines.item_note (varchar 255).
+const posItemNoteMaxLen = 255
+
+// normalizePosItemNote limpia la nota de una línea: sin espacios sobrantes ni saltos de línea, y recortada a 255 caracteres.
+func normalizePosItemNote(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) > posItemNoteMaxLen {
+		r = r[:posItemNoteMaxLen]
+	}
+	return strings.TrimSpace(string(r))
 }
 
 func productDisplayName(p *models.Product) string {
@@ -305,6 +327,10 @@ func parseMoneyString(s string) float64 {
 // Implementarlo requeriría inventar una regla de negocio o inferir la clasificación, exactamente lo
 // que esta fase prohíbe explícitamente. Documentado como hallazgo pendiente no bloqueante.
 func (s *PosSaleService) IssuePosSale(userID uint, in PosSaleIssueInput, allowPriceEdit bool) (*models.TukifacFiscalReceipt, error) {
+	area := models.ProductAreaAdministracion
+	if strings.TrimSpace(in.Area) != "" {
+		area = models.NormalizeProductArea(in.Area)
+	}
 	kind := strings.ToLower(strings.TrimSpace(in.Kind))
 	if kind != "boleta" && kind != "factura" && kind != "sale_note" {
 		return nil, errors.New("kind debe ser boleta, factura o sale_note")
@@ -330,15 +356,15 @@ func (s *PosSaleService) IssuePosSale(userID uint, in PosSaleIssueInput, allowPr
 	expectedSunat := SunatCodeForComprobanteKind(kind)
 	seriesID := in.SeriesID
 	if seriesID == 0 {
-		var ser models.FiscalDocumentSeries
-		if err := database.DB.Where("sunat_code = ? AND active = ?", expectedSunat, true).
-			Order("id ASC").First(&ser).Error; err != nil {
-			return nil, errors.New("no hay serie activa para este tipo de comprobante")
+		// La serie por defecto del área; si no hay, se pide crearla: nunca se usa la de otra área.
+		ser, err := NewFiscalDocumentSeriesService().DefaultFor(area, expectedSunat)
+		if err != nil || ser == nil {
+			return nil, fmt.Errorf("no hay una serie activa de %s para este tipo de comprobante: créela en Ajustes → Series y correlativos", areaLabel(area))
 		}
 		seriesID = ser.ID
 	}
 
-	computed, _, _, total, err := s.computeLines(in.Lines, allowPriceEdit)
+	computed, _, _, total, err := s.computeLines(in.Lines, allowPriceEdit, area)
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +378,7 @@ func (s *PosSaleService) IssuePosSale(userID uint, in PosSaleIssueInput, allowPr
 		ln := c.line
 		lines = append(lines, PaymentWithComprobanteLine{
 			LineType: ln.LineType, ProductID: ln.ProductID, ProductName: ln.ProductName,
-			Description: ln.Description, InternalCode: ln.InternalCode, UnitTypeID: ln.UnitTypeID,
+			Description: ln.Description, InternalCode: ln.InternalCode, ItemNote: ln.ItemNote, UnitTypeID: ln.UnitTypeID,
 			Quantity: ln.Quantity, UnitPrice: ln.UnitPrice, LineSubtotal: ln.LineSubtotal,
 			IGVRate: ln.IGVRate, IGVAmount: ln.IGVAmount, LineTotal: ln.LineTotal,
 		})
@@ -364,6 +390,7 @@ func (s *PosSaleService) IssuePosSale(userID uint, in PosSaleIssueInput, allowPr
 		Kind:                 kind,
 		SeriesID:             seriesID,
 		Origin:               models.TukifacReceiptOriginPOS,
+		Area:                 area,
 		Purpose:              models.PaymentPurposeService,
 		Amount:               total,
 		Date:                 time.Now(),
@@ -385,15 +412,54 @@ type PosSaleListParams struct {
 	OnlyOwn   bool
 	UserID    uint
 	CompanyID *uint
+	// Area del historial (vacío = administracion).
+	Area string
+	// Filtros del historial.
+	DateFrom string // AAAA-MM-DD
+	DateTo   string
+	Status   string // accepted|observed|rejected|error|pending|signed|annulled
+	Kind     string // 01 factura, 03 boleta, 00 nota de venta
+	Search   string // número o cliente
+	SellerID uint   // solo quien puede ver las de todos
 }
 
 func (s *PosSaleService) ListPosSales(params PosSaleListParams) ([]FiscalReceiptEnriched, int64, error) {
-	q := database.DB.Model(&models.TukifacFiscalReceipt{}).Where("origin = ?", models.TukifacReceiptOriginPOS)
+	area := models.ProductAreaAdministracion
+	if strings.TrimSpace(params.Area) != "" {
+		area = models.NormalizeProductArea(params.Area)
+	}
+	q := database.DB.Model(&models.TukifacFiscalReceipt{}).Where("origin = ? AND area = ?", models.TukifacReceiptOriginPOS, area)
 	if params.OnlyOwn && params.UserID > 0 {
 		q = q.Where("issued_by_user_id = ?", params.UserID)
 	}
 	if params.CompanyID != nil && *params.CompanyID > 0 {
 		q = q.Where("company_id = ?", *params.CompanyID)
+	}
+	if !params.OnlyOwn && params.SellerID > 0 {
+		q = q.Where("issued_by_user_id = ?", params.SellerID)
+	}
+	if d := strings.TrimSpace(params.DateFrom); d != "" {
+		q = q.Where("issue_date >= ?", d)
+	}
+	if d := strings.TrimSpace(params.DateTo); d != "" {
+		// El día final entra completo: se compara contra el día siguiente a las 00:00.
+		if day, err := time.Parse("2006-01-02", d); err == nil {
+			q = q.Where("issue_date < ?", day.AddDate(0, 0, 1))
+		}
+	}
+	if k := strings.TrimSpace(params.Kind); k != "" {
+		q = q.Where("document_type_id = ?", k)
+	}
+	switch st := strings.TrimSpace(params.Status); st {
+	case "":
+	case "annulled":
+		q = q.Where("annulled_by_receipt_id IS NOT NULL")
+	default:
+		q = q.Where("e_invoice_status = ? AND annulled_by_receipt_id IS NULL", st)
+	}
+	if t := strings.TrimSpace(params.Search); t != "" {
+		like := "%" + t + "%"
+		q = q.Where("number LIKE ? OR customer_name LIKE ? OR customer_number LIKE ?", like, like, like)
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
@@ -411,7 +477,7 @@ func (s *PosSaleService) ListPosSales(params PosSaleListParams) ([]FiscalReceipt
 		perPage = 100
 	}
 	var list []models.TukifacFiscalReceipt
-	err := q.Preload("Company").Preload("IssuedByUser").
+	err := q.Preload("Company").Preload("IssuedByUser").Preload("Payments").
 		Order("issue_date DESC, id DESC").
 		Limit(perPage).
 		Offset((page - 1) * perPage).

@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -65,6 +66,8 @@ type PaymentListParams struct {
 	DateFrom          *time.Time
 	DateTo            *time.Time
 	AllowedCompanyIDs []uint
+	// Area: contabilidad | administracion; vacío = sin filtrar.
+	Area string
 }
 
 func normalizePaymentType(value string) string {
@@ -520,6 +523,9 @@ func (s *PaymentService) List(params PaymentListParams) ([]models.Payment, error
 	if strings.TrimSpace(params.Type) != "" {
 		q = q.Where("type = ?", normalizePaymentType(params.Type))
 	}
+	if a := strings.TrimSpace(params.Area); a != "" {
+		q = q.Where("area = ?", models.NormalizeProductArea(a))
+	}
 	if params.DateFrom != nil {
 		q = q.Where("created_at >= ?", *params.DateFrom)
 	}
@@ -558,6 +564,9 @@ func (s *PaymentService) ListPaged(params PaymentListParams, page int, perPage i
 	}
 	if strings.TrimSpace(params.Type) != "" {
 		base = base.Where("type = ?", normalizePaymentType(params.Type))
+	}
+	if a := strings.TrimSpace(params.Area); a != "" {
+		base = base.Where("area = ?", models.NormalizeProductArea(a))
 	}
 	if params.DateFrom != nil {
 		base = base.Where("created_at >= ?", *params.DateFrom)
@@ -645,9 +654,18 @@ func (s *PaymentService) DeletePaymentTx(tx *gorm.DB, id uint, reason string, us
 		return ErrPaymentAlreadyVoided
 	}
 
+	// Una boleta o factura ya enviada a SUNAT no se deshace anulando el pago: solo se corrige con una nota de crédito.
+	var locked []string
+	tx.Model(&models.TukifacFiscalReceipt{}).
+		Where("linked_payment_id = ? AND annulled_by_receipt_id IS NULL AND e_invoice_status NOT IN ?", id, []string{"", EInvoiceStatusRejected}).
+		Pluck("number", &locked)
+	if len(locked) > 0 {
+		return fmt.Errorf("el pago tiene un comprobante electrónico emitido (%s): no se puede anular el pago; se corrige con una nota de crédito", strings.Join(locked, ", "))
+	}
+
 	// Comprobantes fiscales Tukifac vinculados: revertir conciliación antes de anular el pago.
 	if err := tx.Model(&models.TukifacFiscalReceipt{}).
-		Where("linked_payment_id = ?", id).
+		Where("linked_payment_id = ? AND annulled_by_receipt_id IS NULL", id).
 		Updates(map[string]interface{}{
 			"linked_payment_id":     nil,
 			"reconciliation_status": models.TukifacReceiptPending,
@@ -729,6 +747,7 @@ type PaymentVoidedListParams struct {
 	VoidedFrom        *time.Time // filtra por voided_at, no por date (es una vista de auditoría de anulaciones)
 	VoidedTo          *time.Time
 	AllowedCompanyIDs []uint
+	Area              string // contabilidad | administracion; vacío = sin filtrar
 }
 
 // ListVoided devuelve EXCLUSIVAMENTE pagos anulados (voided_at IS NOT NULL), con la información de
@@ -746,6 +765,9 @@ func (s *PaymentService) ListVoided(params PaymentVoidedListParams, page, perPag
 	}
 
 	base := database.DB.Unscoped().Model(&models.Payment{}).Where("voided_at IS NOT NULL")
+	if a := strings.TrimSpace(params.Area); a != "" {
+		base = base.Where("area = ?", models.NormalizeProductArea(a))
+	}
 
 	if params.AllowedCompanyIDs != nil {
 		if len(params.AllowedCompanyIDs) == 0 {

@@ -54,6 +54,24 @@ func SeedRBAC(db *gorm.DB) error {
 	if err := backfillSecurityDevicesManage(db); err != nil {
 		return err
 	}
+	if err := backfillAreaAccounting(db); err != nil {
+		return err
+	}
+	if err := backfillAreaAdministration(db); err != nil {
+		return err
+	}
+	if err := backfillAreaAdministrationFacturacion(db); err != nil {
+		return err
+	}
+	if err := backfillBooks(db); err != nil {
+		return err
+	}
+	if err := backfillAdminCalendarBirthdays(db); err != nil {
+		return err
+	}
+	if err := backfillCompaniesManagerUpdate(db); err != nil {
+		return err
+	}
 	if err := ensureDefaultRole(db); err != nil {
 		return err
 	}
@@ -72,6 +90,7 @@ func operationalModules() []models.Module {
 		{Code: rbac.ModFinanzas, Name: "Finanzas del estudio", Icon: "fas fa-coins", SortOrder: 20, Active: true},
 		{Code: rbac.ModSupervisores, Name: "Supervisores", Icon: "fas fa-user-check", SortOrder: 30, Active: true},
 		{Code: rbac.ModVentas, Name: "Ventas", Icon: "fas fa-cash-register", SortOrder: 40, Active: true},
+		{Code: rbac.ModAdministracion, Name: "Administración", Icon: "fas fa-briefcase", SortOrder: 45, Active: true},
 		{Code: rbac.ModEstudio, Name: "Estudio", Icon: "fas fa-building-columns", SortOrder: 50, Active: true},
 	}
 }
@@ -465,4 +484,73 @@ func backfillSecurityEventsView(db *gorm.DB) error {
 func backfillSecurityDevicesManage(db *gorm.DB) error {
 	return backfillPermissionOnce(db, "rbac_security_devices_manage_v1", rbac.SecurityDevicesManage,
 		[]string{rbac.UsersView}, nil)
+}
+
+// backfillAreaAccounting «Entrar al área Contabilidad»: al separar el ERP en áreas, todo lo que existía hasta hoy quedó
+// dentro de Contabilidad. Una sola vez, lo reciben TODOS los roles que ya tenían algún permiso (de sistema o creados por
+// el administrador), para que nadie pierda acceso; si después se quita de un rol, no se vuelve a poner.
+func backfillAreaAccounting(db *gorm.DB) error {
+	return applyMigrationOnce(db, "rbac_area_accounting_v1", func(tx *gorm.DB) error {
+		var perm models.Permission
+		if err := tx.Where("code = ?", rbac.AccessAccounting).First(&perm).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		var roleIDs []uint
+		if err := tx.Model(&models.RolePermission{}).Distinct().Pluck("role_id", &roleIDs).Error; err != nil {
+			return err
+		}
+		for _, id := range roleIDs {
+			link := models.RolePermission{RoleID: id, PermissionID: perm.ID}
+			if err := tx.Where(link).FirstOrCreate(&link).Error; err != nil {
+				return fmt.Errorf("permiso %s → rol %d: %w", rbac.AccessAccounting, id, err)
+			}
+		}
+		return nil
+	})
+}
+
+// backfillAreaAdministration «Entrar al área Administración»: por ahora solo la reciben los roles que ya administraban
+// usuarios (Administrador y Super usuario por defecto). El resto de los roles se asigna desde Roles y permisos.
+func backfillAreaAdministration(db *gorm.DB) error {
+	return backfillPermissionOnce(db, "rbac_area_administration_v1", rbac.AccessAdministration,
+		[]string{rbac.UsersView}, []string{rbac.RoleAdministrador})
+}
+
+// backfillAreaAdministrationFacturacion Facturación (punto de venta: Nueva venta y Mis comprobantes) pasó de Contabilidad
+// a Administración. Una sola vez, quien ya podía emitir o ver ventas recibe también «Entrar al área Administración»
+// para no perder el acceso a su pantalla (roles de sistema y propios).
+func backfillAreaAdministrationFacturacion(db *gorm.DB) error {
+	return backfillPermissionOnce(db, "rbac_area_administration_facturacion_v1", rbac.AccessAdministration,
+		[]string{rbac.SalesEmit, rbac.SalesHistory}, nil)
+}
+
+// backfillAdminCalendarBirthdays calendario de Administración y control de cumpleaños: una sola vez, solo para el
+// Administrador (el Super usuario ya tiene todo). El resto de los roles se asigna desde Roles y permisos.
+func backfillAdminCalendarBirthdays(db *gorm.DB) error {
+	for _, code := range []string{rbac.AdminCalendarView, rbac.AdminCalendarManage, rbac.AdminBirthdaysView} {
+		if err := backfillPermissionOnce(db, "rbac_admin_area_"+code+"_v1", code, nil, []string{rbac.RoleAdministrador}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// backfillCompaniesManagerUpdate «Registrar gerente y fecha de nacimiento»: una sola vez, quien ya operaba el módulo
+// Asistente/Supervisores (controles) y el Administrador.
+func backfillCompaniesManagerUpdate(db *gorm.DB) error {
+	return backfillPermissionOnce(db, "rbac_companies_manager_update_v1", rbac.CompaniesManagerUpdate,
+		[]string{rbac.SupervisorsControlsView, rbac.CompaniesAssignAssistant}, []string{rbac.RoleAdministrador})
+}
+
+// backfillBooks Archivos contables (libros): una sola vez, solo para el Administrador (el Super usuario ya tiene todo).
+func backfillBooks(db *gorm.DB) error {
+	for _, code := range []string{rbac.BooksView, rbac.BooksManage, rbac.BooksLoan, rbac.BooksCatalog} {
+		if err := backfillPermissionOnce(db, "rbac_books_"+code+"_v1", code, nil, []string{rbac.RoleAdministrador}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

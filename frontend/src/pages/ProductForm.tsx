@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { productsService, type ProductUpsertInput, type ProductKind } from '../services/products';
+import { productsService, productPaths, type ProductUpsertInput, type ProductKind, type ProductArea } from '../services/products';
 import { productCategoriesService, type ProductCategory } from '../services/productCategories';
 import { auth } from '../services/auth';
 import { P } from '../rbac/codes';
@@ -86,7 +86,9 @@ function buildUpsert(input: {
   };
 }
 
-const ProductForm = () => {
+/** Alta y edición de un producto o servicio del catálogo del área indicada. El área no se cambia después de crearlo. */
+const ProductForm = ({ area = 'contabilidad' }: { area?: ProductArea }) => {
+  const paths = productPaths(area);
   const navigate = useNavigate();
   const { id } = useParams();
   const editId = id ? Number(id) : null;
@@ -123,18 +125,24 @@ const ProductForm = () => {
   const [error, setError] = useState('');
 
   const loadCategories = () => {
-    void productCategoriesService.list().then(setCategories);
+    void productCategoriesService.list(area).then(setCategories);
   };
 
   useEffect(() => {
     loadCategories();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [area]);
 
   useEffect(() => {
     if (!editId) return;
     void productsService
       .get(editId)
       .then((p) => {
+        // Un producto se edita en la pantalla de su propio catálogo.
+        if (p.area && p.area !== area) {
+          navigate(productPaths(p.area).edit(p.id), { replace: true });
+          return;
+        }
         setProductKind(p.product_kind);
         setDescription(p.description ?? '');
         setInternalId(p.internal_id ?? '');
@@ -159,7 +167,7 @@ const ProductForm = () => {
       })
       .catch(() => setError('Error al cargar'))
       .finally(() => setLoading(false));
-  }, [editId]);
+  }, [editId, area, navigate]);
 
   const categoryOptions = useMemo(
     () =>
@@ -190,7 +198,7 @@ const ProductForm = () => {
     try {
       setCatSaving(true);
       setCatError('');
-      const created = await productCategoriesService.create(name);
+      const created = await productCategoriesService.create(name, 0, area);
       setCategories((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
       setCategoryIdStr(String(created.id));
       setNewCatName('');
@@ -226,6 +234,8 @@ const ProductForm = () => {
       });
       if (editId) {
         payload.category_id = remoteCategoryId;
+      } else {
+        payload.area = area;
       }
       if (editId) {
         await productsService.update(editId, payload);
@@ -233,7 +243,7 @@ const ProductForm = () => {
         await productsService.create(payload);
       }
       void notify.success(editId ? 'Ítem actualizado' : 'Ítem creado');
-      navigate('/products', { replace: true });
+      navigate(paths.list, { replace: true });
     } catch (err: unknown) {
       const msg =
         err && typeof err === 'object' && 'response' in err
@@ -258,7 +268,7 @@ const ProductForm = () => {
       <div className="flex justify-between items-center gap-3">
         <PageHeading>{editId ? 'Editar producto / servicio' : 'Nuevo producto / servicio'}</PageHeading>
         <Link
-          to="/products"
+          to={paths.list}
           className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
         >
           <i className="fas fa-arrow-left text-xs" aria-hidden="true"></i>

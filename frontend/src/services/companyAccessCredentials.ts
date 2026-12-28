@@ -21,6 +21,9 @@ export interface CompanyAccessCredentialRow {
   supervisor_user_id?: number;
   assistant_username: string;
   supervisor_username: string;
+  /** Gerente de la empresa y su fecha de nacimiento (AAAA-MM-DD; vacía si no se registró). */
+  manager_name?: string;
+  manager_birth_date?: string;
   sol_usuario: string;
   sol_clave: string;
   /** Hay usuario y clave SOL cargados. Llega siempre, aunque usuario/clave vengan vacíos porque el
@@ -107,6 +110,18 @@ function toSunatAccessError(err: unknown, fallback: string): SunatAccessError {
 }
 
 export const companyAccessCredentialsService = {
+  /** Registra el gerente de la empresa y su fecha de nacimiento (vacía = quitarla). Permiso companies.manager_update. */
+  async updateManager(
+    companyId: number,
+    body: { manager_name: string; manager_birth_date: string },
+  ): Promise<{ manager_name: string; manager_birth_date: string }> {
+    const res = await client.put<{ data: { manager_name: string; manager_birth_date: string } }>(
+      `/finance/company-credentials/${companyId}/manager`,
+      body,
+    );
+    return res.data.data;
+  },
+
   /** Botón de la llave: prueba el usuario y la clave SOL de la empresa contra SUNAT. */
   async validateSol(companyId: number): Promise<void> {
     try {

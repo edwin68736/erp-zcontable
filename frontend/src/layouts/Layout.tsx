@@ -3,6 +3,8 @@ import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import FloatingReminders from '../components/FloatingReminders';
+import AreaAccessGuard from './AreaAccessGuard';
+import { resolveCurrentArea } from '../navigation/areas';
 import DensityPicker from '../components/DensityPicker';
 import { DENSITY_KEY, parseDensityPref, resolveDensity, type DensityPref } from '../utils/density';
 import { SIDEBAR_PREF_KEY, initialSidebarCollapsed } from '../utils/sidebarPref';
@@ -35,7 +37,11 @@ const Layout = () => {
     registerNavigator((to) => navigate(to));
     return () => registerNavigator(null);
   }, [navigate]);
-  const isHome = pathname === '/';
+  // Inicio: el selector de áreas y el Inicio de cada área (la escena del robot).
+  const isHome = pathname === '/' || pathname === '/contabilidad' || pathname === '/administracion';
+  const currentArea = resolveCurrentArea(pathname);
+  // El selector de áreas (/) es la puerta de entrada: no lleva menú lateral; cada área trae el suyo.
+  const isAreaSelector = pathname === '/';
   const [homeSidebarExpanded, setHomeSidebarExpanded] = useState(false);
   useEffect(() => {
     if (isHome) setHomeSidebarExpanded(false);
@@ -101,9 +107,10 @@ const Layout = () => {
     void ensureTukifacSeriesCached().catch(() => undefined);
   }, []);
 
+  // Los permisos se piden al servidor en cada carga de la página (no solo al iniciar sesión): así un permiso nuevo o
+  // cambiado por el administrador llega con recargar (F5), sin cerrar sesión.
   useEffect(() => {
     if (!auth.getToken()) return;
-    if (auth.hasStoredPermissions()) return;
     void auth.refreshPermissions().catch(() => undefined);
   }, []);
 
@@ -172,11 +179,13 @@ const Layout = () => {
       }
     >
       <div className="flex h-full p-2 lg:p-3 gap-3">
-        <Sidebar
-          isOpen={isSidebarOpen}
-          onClose={() => setIsSidebarOpen(false)}
-          isCollapsed={sidebarCollapsed}
-        />
+        {isAreaSelector ? null : (
+          <Sidebar
+            isOpen={isSidebarOpen}
+            onClose={() => setIsSidebarOpen(false)}
+            isCollapsed={sidebarCollapsed}
+          />
+        )}
         
         <div className="flex-1 flex flex-col min-w-0 h-full">
           <Header
@@ -185,6 +194,7 @@ const Layout = () => {
             onToggleSidebarCollapse={toggleSidebarCollapse}
             onOpenThemeModal={() => setIsThemeModalOpen(true)}
             userName={user?.name}
+            hideSidebarControls={isAreaSelector}
           />
           
           <main className="relative z-0 flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar pr-1">
@@ -195,7 +205,9 @@ const Layout = () => {
                   : 'bg-gradient-to-b from-white/70 to-white/40 backdrop-blur border-slate-200/60'
               }`}
             >
-              <Outlet />
+              <AreaAccessGuard>
+                <Outlet />
+              </AreaAccessGuard>
             </div>
           </main>
         </div>
@@ -295,7 +307,8 @@ const Layout = () => {
       <IdleLogoutGuard />
       <ReauthDialog />
       <NotifyHost />
-      <FloatingReminders />
+      {/* Los avisos de Buzón y el calendario son de Contabilidad: no van en el selector de áreas ni en Administración. */}
+      {isAreaSelector || currentArea === 'administracion' ? null : <FloatingReminders />}
     </div>
   );
 };

@@ -5,6 +5,23 @@ const (
 	// AccessStudio ver todas las empresas / datos globales del estudio (antes ligado solo al rol administrador).
 	AccessStudio = "access.studio"
 
+	// AccessAccounting entrar al área Contabilidad (todo lo que el ERP tenía antes de separar áreas).
+	AccessAccounting = "access.accounting"
+	// AccessAdministration entrar al área Administración (gestión interna del estudio; en construcción).
+	AccessAdministration = "access.administration"
+
+	// Área Administración: calendario propio (independiente del contable) y control de cumpleaños de gerentes.
+	AdminCalendarView   = "admin.calendar_view"
+	AdminCalendarManage = "admin.calendar_manage"
+	AdminBirthdaysView  = "admin.birthdays_view"
+
+	// Área Administración → Archivos contables: libros físicos de las empresas clientes. Solo Super usuario y
+	// Administrador por defecto (Contabilidad no entrega libros).
+	BooksView    = "books.view"
+	BooksManage  = "books.manage"  // registrar y editar libros, archivarlos
+	BooksLoan    = "books.loan"    // entregar libros a un cliente y recibir su devolución
+	BooksCatalog = "books.catalog" // administrar los tipos de libro
+
 	DashboardView = "dashboard.view"
 
 	SettingsFirmView            = "settings.firm_view"
@@ -26,9 +43,11 @@ const (
 	CompaniesAssignAccountant  = "companies.assign_accountant"
 	CompaniesAssignSupervisor  = "companies.assign_supervisor"
 	CompaniesAssignAssistant   = "companies.assign_assistant"
-	CompaniesExternalView      = "companies.external_view"
-	CompaniesConvertToStudio   = "companies.convert_to_studio"
-	CompaniesValidateDNI       = "companies.validate_dni"
+	// CompaniesManagerUpdate registrar el gerente de la empresa y su fecha de nacimiento (Asistente → Empresas).
+	CompaniesManagerUpdate   = "companies.manager_update"
+	CompaniesExternalView    = "companies.external_view"
+	CompaniesConvertToStudio = "companies.convert_to_studio"
+	CompaniesValidateDNI     = "companies.validate_dni"
 
 	ContactsView   = "contacts.view"
 	ContactsCreate = "contacts.create"
@@ -65,6 +84,7 @@ const (
 	FiscalReceiptsLinkPayment   = "fiscal.receipts_link_payment"
 	FiscalReceiptsPatchTax      = "fiscal.receipts_patch_tax_settlement"
 	FiscalReceiptsDiscard       = "fiscal.receipts_discard"
+	FiscalReceiptsCreditNote    = "fiscal.receipts_credit_note"
 
 	ProductsView   = "products.view"
 	ProductsCreate = "products.create"

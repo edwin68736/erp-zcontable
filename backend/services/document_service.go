@@ -94,6 +94,11 @@ func isValidDocumentStatus(s string) bool {
 }
 
 func normalizeDocumentItem(it *models.DocumentItem) error {
+	if it.ProductID != nil && *it.ProductID != 0 {
+		if err := EnsureProductsInArea([]uint{*it.ProductID}, models.ProductAreaContabilidad); err != nil {
+			return err
+		}
+	}
 	it.Description = strings.TrimSpace(it.Description)
 	if it.Description == "" {
 		return errors.New("cada ítem requiere descripción")

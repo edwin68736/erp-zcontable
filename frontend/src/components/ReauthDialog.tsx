@@ -58,7 +58,7 @@ const ReauthDialog = () => {
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-dialog flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true" aria-labelledby="reauth-title">
+    <div className="fixed inset-0 z-reauth flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true" aria-labelledby="reauth-title">
       <form onSubmit={submit} autoComplete="off" className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-6 shadow-xl">
         <div className="text-center">
           <i className="fas fa-lock mb-2 text-3xl text-primary-600" aria-hidden />

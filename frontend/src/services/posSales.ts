@@ -12,6 +12,8 @@ export type PosCartLine = {
   quantity: number;
   unitPrice: number;
   isManual: boolean;
+  /** Nota opcional de la línea: se imprime bajo la descripción del comprobante. */
+  itemNote?: string;
 };
 
 export type PosSalePaymentPayload = {
@@ -23,6 +25,8 @@ export type PosSalePaymentPayload = {
 
 export type PosSaleIssuePayload = {
   kind: 'boleta' | 'factura' | 'sale_note';
+  /** Área que vende (series y catálogo). Vacío = administracion. */
+  area?: 'contabilidad' | 'administracion';
   series_id?: number;
   company_id: number;
   lines: {
@@ -31,6 +35,7 @@ export type PosSaleIssuePayload = {
     quantity: number;
     unit_price: number;
     is_manual: boolean;
+    item_note?: string;
   }[];
   payments: PosSalePaymentPayload[];
   notes?: string;
@@ -51,6 +56,7 @@ export type FiscalReceiptLine = {
   product_name: string;
   description: string;
   internal_code?: string;
+  item_note?: string;
   unit_type_id?: string;
   quantity: number;
   unit_price: number;
@@ -76,6 +82,17 @@ export type PosSaleDetail = TukifacFiscalReceipt & {
     tax_settlement_id?: number | null;
   };
   issued_by_user?: { name?: string; username?: string };
+};
+
+/** Filtros del historial de ventas de Administración. */
+export type PosHistoryFilters = {
+  q?: string;
+  /** accepted | observed | rejected | error | pending | signed | annulled */
+  status?: string;
+  /** 01 factura, 03 boleta, 00 nota de venta */
+  kind?: string;
+  dateFrom?: string;
+  dateTo?: string;
 };
 
 export const posSalesService = {
@@ -125,10 +142,19 @@ export const posSalesService = {
     return res.data.data;
   },
 
-  async listHistory(page = 1, perPage = 20): Promise<{ items: TukifacFiscalReceipt[]; pagination: PaginationMeta }> {
-    const res = await client.get<{ data: TukifacFiscalReceipt[]; pagination: PaginationMeta }>('/pos/sales', {
-      params: { page, per_page: perPage },
-    });
+  async listHistory(
+    page = 1,
+    perPage = 20,
+    filters: PosHistoryFilters = {},
+    area: 'contabilidad' | 'administracion' = 'administracion',
+  ): Promise<{ items: PosSaleDetail[]; pagination: PaginationMeta }> {
+    const params: Record<string, string | number> = { page, per_page: perPage, area };
+    if (filters.q?.trim()) params.q = filters.q.trim();
+    if (filters.status) params.status = filters.status;
+    if (filters.kind) params.kind = filters.kind;
+    if (filters.dateFrom) params.date_from = filters.dateFrom;
+    if (filters.dateTo) params.date_to = filters.dateTo;
+    const res = await client.get<{ data: PosSaleDetail[]; pagination: PaginationMeta }>('/pos/sales', { params });
     return {
       items: res.data?.data ?? [],
       pagination: res.data?.pagination ?? { page, per_page: perPage, total: 0, total_pages: 0 },

@@ -23,6 +23,8 @@ interface HeaderProps {
   onToggleSidebarCollapse: () => void;
   onOpenThemeModal: () => void;
   userName?: string;
+  /** Pantalla sin menú lateral (el selector de áreas): se ocultan los botones del menú. */
+  hideSidebarControls?: boolean;
 }
 
 const Header = ({
@@ -30,7 +32,8 @@ const Header = ({
   isSidebarCollapsed,
   onToggleSidebarCollapse,
   onOpenThemeModal,
-  userName = "Usuario"
+  userName = "Usuario",
+  hideSidebarControls = false,
 }: HeaderProps) => {
   const location = useLocation();
   const activityWorkspace = resolveActivityWorkspace(location.pathname);
@@ -176,7 +179,7 @@ const Header = ({
 
   return (
     <header className="relative z-50 bg-white/70 backdrop-blur rounded-2xl shadow-[0_12px_30px_-18px_rgba(15,23,42,0.35)] border border-slate-200/60 px-4 py-1.5 flex items-center justify-between mb-2 flex-shrink-0">
-      <div className="flex items-center gap-4 lg:hidden">
+      <div className={`items-center gap-4 lg:hidden ${hideSidebarControls ? 'hidden' : 'flex'}`}>
         <button 
           type="button" 
           className="p-2 -ml-2 rounded-xl hover:bg-slate-100 text-slate-600 transition-colors"
@@ -193,7 +196,7 @@ const Header = ({
           <button
             type="button"
             onClick={onToggleSidebarCollapse}
-            className="hidden lg:flex w-9 h-9 rounded-full bg-primary-600 text-white shadow-sm hover:bg-primary-700 transition-colors items-center justify-center"
+            className={`${hideSidebarControls ? 'hidden' : 'hidden lg:flex'} w-9 h-9 rounded-full bg-primary-600 text-white shadow-sm hover:bg-primary-700 transition-colors items-center justify-center`}
             aria-label={isSidebarCollapsed ? 'Expandir sidebar' : 'Minimizar sidebar'}
             title={isSidebarCollapsed ? 'Expandir sidebar' : 'Minimizar sidebar'}
           >

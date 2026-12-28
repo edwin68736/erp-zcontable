@@ -4,6 +4,7 @@ import { fiscalReceiptsService } from '../services/fiscalReceipts';
 import { downloadFiscalReceiptPdf, type ReceiptPdfFormat } from '../pdf/fiscalReceiptPdf';
 import FiscalReceiptPdfViewerModal from './FiscalReceiptPdfViewerModal';
 import { notify } from '../utils/notify';
+import { EInvoiceNotReadyError } from '../pdf/einvoicePdf';
 
 type Props = {
   receiptId: number;
@@ -26,8 +27,12 @@ const FiscalReceiptPdfActions = ({ receiptId, compact }: Props) => {
       ]);
       await downloadFiscalReceiptPdf(receipt, firm, undefined, format);
     } catch (e) {
-      console.error(e);
-      notify.error('No se pudo descargar el PDF');
+      if (e instanceof EInvoiceNotReadyError) {
+        notify.warning('El comprobante se está firmando', 'El PDF estará listo en unos segundos: vuelva a intentarlo.');
+      } else {
+        console.error(e);
+        notify.error('No se pudo descargar el PDF');
+      }
     } finally {
       setBusy(null);
     }
@@ -75,7 +80,7 @@ const FiscalReceiptPdfActions = ({ receiptId, compact }: Props) => {
           disabled={busy !== null}
           onClick={() => void runDownload('ticket')}
           className={btnClass}
-          title="Descargar ticket (NV01-00000001.pdf)"
+          title="Descargar ticket en PDF"
         >
           <i className="fas fa-download text-2xs" />
           {compact ? '' : 'Desc. ticket'}
@@ -85,7 +90,7 @@ const FiscalReceiptPdfActions = ({ receiptId, compact }: Props) => {
           disabled={busy !== null}
           onClick={() => void runDownload('a5')}
           className={btnClass}
-          title="Descargar A5 (NV01-00000001.pdf)"
+          title="Descargar PDF A5"
         >
           <i className="fas fa-file-download text-2xs text-red-600" />
           {compact ? '' : 'Desc. A5'}
@@ -95,7 +100,7 @@ const FiscalReceiptPdfActions = ({ receiptId, compact }: Props) => {
           disabled={busy !== null}
           onClick={() => void runDownload('a4')}
           className={btnClass}
-          title="Descargar A4 (NV01-00000001.pdf)"
+          title="Descargar PDF A4"
         >
           <i className="fas fa-file-download text-2xs text-red-600" />
           {compact ? '' : 'Desc. A4'}

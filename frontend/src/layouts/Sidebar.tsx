@@ -14,6 +14,7 @@ import {
   type SidebarLinkItem,
   type SidebarModuleEntry,
 } from '../navigation/sidebarConfig';
+import { getArea, permissionsLoaded, resolveCurrentArea } from '../navigation/areas';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -85,10 +86,34 @@ const CollapsedFlyout = ({
   );
 };
 
+/** true desde el ancho `lg` de Tailwind (1024px): ahí se ve el menú de escritorio; debajo, el menú tipo celular. */
+function useIsDesktop(): boolean {
+  const query = '(min-width: 1024px)';
+  const [matches, setMatches] = useState(() => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : true));
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mql = window.matchMedia(query);
+    const onChange = () => setMatches(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+  return matches;
+}
+
 const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
   const location = useLocation();
+  const isDesktop = useIsDesktop();
+  /** El submenú flotante es solo del menú de escritorio colapsado; en pantallas angostas (menú tipo celular) no existe. */
+  const showFlyout = isCollapsed && isDesktop;
   const [, setPermissionsTick] = useState(0);
-  const visibleOperationalModules = getVisibleOperationalModules();
+  // Cada área tiene sus módulos; «Estudio» es transversal y se ofrece en todas.
+  const currentAreaId = resolveCurrentArea(location.pathname);
+  const currentArea = currentAreaId ? getArea(currentAreaId) : null;
+  const visibleOperationalModules = getVisibleOperationalModules(
+    currentArea ? currentArea.moduleIds : permissionsLoaded() ? [] : undefined,
+  );
+  const homeTo = currentArea?.home ?? HOME_LINK.to;
   const studioVisible = isStudioSectionVisible();
   const studioItems = STUDIO_SECTION.items.filter((l) => isSidebarLinkVisible(l));
 
@@ -125,12 +150,13 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
     const opsVisible = visibleOperationalModules.some((m) => m.id === openModuleId);
     const studioOk = openModuleId === STUDIO_SECTION.id && studioVisible;
     if (!opsVisible && !studioOk) {
-      setOpenModuleId(visibleOperationalModules[0]?.id ?? (studioVisible ? STUDIO_SECTION.id : null));
+      // Con el menú colapsado un módulo abierto sería un submenú flotante sobre la pantalla: no se abre solo.
+      setOpenModuleId(isCollapsed ? null : (visibleOperationalModules[0]?.id ?? (studioVisible ? STUDIO_SECTION.id : null)));
     }
-  }, [openModuleId, visibleOperationalModules, studioVisible]);
+  }, [openModuleId, visibleOperationalModules, studioVisible, isCollapsed]);
 
   useEffect(() => {
-    if (!isCollapsed || openModuleId === null) return;
+    if (!showFlyout || openModuleId === null) return;
     const handle = (e: MouseEvent) => {
       const el = asideRef.current;
       if (!el || el.contains(e.target as Node) || flyoutRef.current?.contains(e.target as Node)) return;
@@ -138,7 +164,7 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
     };
     document.addEventListener('mousedown', handle);
     return () => document.removeEventListener('mousedown', handle);
-  }, [isCollapsed, openModuleId]);
+  }, [showFlyout, openModuleId]);
 
   const toggleModule = useCallback((id: SidebarAccordionId) => {
     setOpenModuleId((prev) => (prev === id ? null : id));
@@ -284,7 +310,7 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
           ) : null}
         </button>
 
-        {isCollapsed && isOpenMod ? (
+        {showFlyout && isOpenMod ? (
           <CollapsedFlyout anchor={anchorRefs.current[mod.id] ?? null} label={mod.label} flyoutRef={flyoutRef}>
             <div className="custom-scrollbar max-h-[min(70vh,24rem)] overflow-y-auto pr-1">
               <div className="rounded-xl border border-white/15 bg-white/[0.16] px-1 py-1 backdrop-blur-sm">
@@ -348,7 +374,7 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
           ) : null}
         </button>
 
-        {isCollapsed && isOpenMod ? (
+        {showFlyout && isOpenMod ? (
           <CollapsedFlyout anchor={anchorRefs.current[STUDIO_SECTION.id] ?? null} label={STUDIO_SECTION.label} flyoutRef={flyoutRef}>
             {renderStudioEntries('desktop-flyout')}
           </CollapsedFlyout>
@@ -372,7 +398,7 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
 
   const renderHomeLink = (variant: LinkVariant, onNavigate?: () => void) => (
     <NavLink
-      to={HOME_LINK.to}
+      to={homeTo}
       end={HOME_LINK.exact}
       title={HOME_LINK.label}
       onClick={onNavigate}
@@ -498,8 +524,8 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
             to="/"
             end
             className="flex w-full max-w-[150px] justify-center"
-            title="ZContable"
-            aria-label="Inicio"
+            title="Cambiar de área"
+            aria-label="Cambiar de área"
           >
             <img src="/logo_side.png" alt="ZContable" className="h-auto w-full max-w-[150px] object-contain" />
           </NavLink>
@@ -525,7 +551,7 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
             end
             onClick={onClose}
             className="flex max-w-[150px] w-full justify-center"
-            aria-label="Inicio"
+            aria-label="Cambiar de área"
           >
             <img src="/logo_side.png" alt="ZContable" className="h-auto w-full max-w-[150px] object-contain" />
           </NavLink>
@@ -539,7 +565,9 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
           </button>
         </div>
         <nav className="custom-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden py-4 pl-3 pr-1">
-          <div className="mb-3 px-1">{renderHomeLink('mobile', onClose)}</div>
+          <div className="mb-3 px-1">
+            {renderHomeLink('mobile', onClose)}
+          </div>
           {visibleOperationalModules.length > 0 ? (
             <p className="mb-2 px-1 text-2xs font-bold uppercase tracking-[0.14em] text-white/40">Módulos</p>
           ) : null}

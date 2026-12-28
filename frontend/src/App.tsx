@@ -10,6 +10,7 @@ import CompanyContacts from './pages/CompanyContacts';
 import CompanyContactForm from './pages/CompanyContactForm';
 import Documents from './pages/Documents';
 import FiscalDocumentSeries from './pages/FiscalDocumentSeries';
+import EInvoiceSettingsPage from './pages/settings/EInvoiceSettings';
 import FiscalReceipts from './pages/FiscalReceipts';
 import TaxSettlements from './pages/TaxSettlements';
 import TaxSettlementNew from './pages/TaxSettlementNew';
@@ -36,6 +37,13 @@ import RolePermissions from './pages/RolePermissions';
 import Login from './pages/Login';
 import OpenSunatBridge from './pages/OpenSunatBridge';
 import ModuleComingSoon from './pages/ModuleComingSoon';
+import AdminSectionPlaceholder from './pages/AdminSectionPlaceholder';
+import AdminBirthdaysPage from './pages/administracion/AdminBirthdaysPage';
+import BooksPage from './pages/administracion/BooksPage';
+import BookLoansPage from './pages/administracion/BookLoansPage';
+import BookTypesPage from './pages/administracion/BookTypesPage';
+import BirthdayCardSettings from './pages/settings/BirthdayCardSettings';
+import AdminCalendarPage from './pages/administracion/AdminCalendarPage';
 import ToolUnderConstruction from './pages/tools/ToolUnderConstruction';
 import ExchangeRates from './pages/finance/ExchangeRates';
 import ItfCompanies from './pages/tools/itf/ItfCompanies';
@@ -94,7 +102,8 @@ import AssistantPdt601DetailPage from './pages/assistant/activities/AssistantPdt
 import AssistantPdt621ListPage from './pages/assistant/activities/AssistantPdt621ListPage';
 import AssistantPdt621DetailPage from './pages/assistant/activities/AssistantPdt621DetailPage';
 import ProtectedRoute from './components/ProtectedRoute';
-import HomeRedirect from './components/HomeRedirect';
+import AreaSelector from './pages/areas/AreaSelector';
+import Home from './pages/Home';
 import PosSale from './pages/pos/PosSale';
 import PosHistory from './pages/pos/PosHistory';
 import { auth } from './services/auth';
@@ -131,7 +140,20 @@ function App() {
         
         <Route element={<ProtectedRoute />}>
           <Route path="/" element={<Layout />}>
-            <Route index element={<HomeRedirect />} />
+            {/* Entrada: el selector de áreas (con una sola área asignada pasa directo a su Inicio). */}
+            <Route index element={<AreaSelector />} />
+            <Route path="contabilidad" element={guard(P.accessAccounting, <Home area="contabilidad" />)} />
+            <Route path="administracion" element={guard(P.accessAdministration, <Home area="administracion" />)} />
+            <Route path="administracion/recursos/calendario" element={guard(P.adminCalendarView, <AdminCalendarPage />)} />
+            <Route path="administracion/recursos/cumpleanos" element={guard(P.adminBirthdaysView, <AdminBirthdaysPage />)} />
+            <Route path="administracion/archivos-contables" element={guard(P.booksView, <BooksPage />)} />
+            <Route path="administracion/archivos-contables/entregas" element={guard(P.booksView, <BookLoansPage />)} />
+            <Route path="administracion/archivos-contables/tipos" element={guard(P.booksCatalog, <BookTypesPage />)} />
+            <Route path="administracion/ventas" element={guard(P.salesEmit, <PosSale />)} />
+            <Route path="administracion/ventas/historial" element={guard(P.salesHistory, <PosHistory />)} />
+            <Route path="ventas" element={guard(P.salesEmit, <PosSale area="contabilidad" />)} />
+            <Route path="ventas/historial" element={guard(P.salesHistory, <PosHistory area="contabilidad" />)} />
+            <Route path="administracion/:slug" element={guard(P.accessAdministration, <AdminSectionPlaceholder />)} />
             <Route path="logout" element={<Logout />} />
             <Route path="dashboard" element={guard(P.dashboardView, <Dashboard />)} />
             <Route path="m/:slug" element={<ModuleComingSoon />} />
@@ -174,9 +196,12 @@ function App() {
             <Route path="subscription-plans" element={guard(P.subscriptionPlansView, <SubscriptionPlansList />)} />
             <Route path="subscription-plans/new" element={guard(P.subscriptionPlansView, <SubscriptionPlanForm />)} />
             <Route path="subscription-plans/:id/edit" element={guard(P.subscriptionPlansView, <SubscriptionPlanForm />)} />
-            <Route path="products" element={guard(P.productsView, <Products />)} />
-            <Route path="products/new" element={guard(P.productsView, <ProductForm />)} />
-            <Route path="products/:id/edit" element={guard(P.productsView, <ProductForm />)} />
+            <Route path="products" element={guard(P.productsView, <Products area="contabilidad" />)} />
+            <Route path="products/new" element={guard(P.productsView, <ProductForm area="contabilidad" />)} />
+            <Route path="products/:id/edit" element={guard(P.productsView, <ProductForm area="contabilidad" />)} />
+            <Route path="administracion/productos" element={guard(P.productsView, <Products area="administracion" />)} />
+            <Route path="administracion/productos/nuevo" element={guard(P.productsView, <ProductForm area="administracion" />)} />
+            <Route path="administracion/productos/:id/editar" element={guard(P.productsView, <ProductForm area="administracion" />)} />
             <Route path="documents/new" element={guard(P.documentsView, <DocumentForm />)} />
             <Route path="documents/:id/edit" element={guard(P.documentsView, <DocumentForm />)} />
             <Route path="payments" element={guard(P.paymentsView, <Payments />)} />
@@ -248,12 +273,15 @@ function App() {
             <Route path="assistant/notifications" element={guard(P.supervisorsNotificationsView, <SupervisorNotifications />)} />
             <Route path="assistant/controls" element={<Navigate to="/assistant" replace />} />
             <Route path="assistant/controls/:id" element={guard(P.supervisorsControlsView, <SupervisorControlDetail />)} />
-            <Route path="pos" element={guard(P.salesEmit, <PosSale />)} />
-            <Route path="pos/history" element={guard(P.salesHistory, <PosHistory />)} />
+            {/* Ventas pasó al área Administración: las URLs antiguas siguen funcionando. */}
+            <Route path="pos" element={<Navigate to="/administracion/ventas" replace />} />
+            <Route path="pos/history" element={<Navigate to="/administracion/ventas/historial" replace />} />
             <Route path="settings/security" element={guard([P.securityEventsView, P.securityDevicesManage], <SecurityCenter />)} />
             <Route path="settings/firm" element={guard(P.settingsFirmView, <Settings />)} />
             <Route path="settings/activity-configuration" element={guard(P.settingsFirmView, <ActivityConfigurationSettings />)} />
+            <Route path="settings/birthday-card" element={guard(P.settingsFirmView, <BirthdayCardSettings />)} />
             <Route path="settings/fiscal-series" element={guard(P.fiscalSeriesView, <FiscalDocumentSeries />)} />
+            <Route path="settings/einvoice" element={guard(P.settingsFirmView, <EInvoiceSettingsPage />)} />
             <Route path="users" element={guard(P.usersView, <Users />)} />
             <Route path="users/roles" element={guard(P.rbacRolesView, <RolePermissions />)} />
             <Route path="users/new" element={guard(P.usersView, <UserForm />)} />

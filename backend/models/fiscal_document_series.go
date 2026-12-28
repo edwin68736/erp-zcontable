@@ -14,6 +14,13 @@ type FiscalDocumentSeries struct {
 	Series        string         `gorm:"size:20;not null;uniqueIndex:idx_fiscal_series_sunat_series,priority:2" json:"series"`
 	CurrentNumber int            `gorm:"not null;default:0" json:"current_number"`
 	Active        bool           `gorm:"not null;default:true" json:"active"`
+	// Area: a qué área del estudio pertenece la serie (contabilidad | administracion). Cada área lleva sus series.
+	Area string `gorm:"size:20;not null;default:contabilidad;index" json:"area"`
+	// IsDefault: serie que el sistema propone por defecto para (área, tipo de comprobante).
+	IsDefault bool `gorm:"not null;default:false" json:"is_default"`
+	// SendsToSunat: los comprobantes de esta serie (factura/boleta) se envían a SUNAT por el facturador.
+	// Falso = serie interna (como hasta ahora). Las notas de venta (00) nunca se envían.
+	SendsToSunat bool `gorm:"not null;default:false" json:"sends_to_sunat"`
 	Description   string         `gorm:"size:500" json:"description,omitempty"`
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`

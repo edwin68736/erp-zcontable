@@ -1,3 +1,4 @@
+import { EINVOICE_STATUS_LABEL } from '../services/einvoice';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { fiscalReceiptsService } from '../services/fiscalReceipts';
@@ -51,6 +52,16 @@ function settlementBadgeClass(status: string | undefined): string {
       return 'bg-slate-50 text-slate-700 border-slate-200';
   }
 }
+
+/** Color del estado SUNAT de boletas y facturas electrónicas. */
+const EINVOICE_BADGE: Record<string, string> = {
+  pending: 'border-sky-200 bg-sky-50 text-sky-800',
+  signed: 'border-sky-200 bg-sky-50 text-sky-800',
+  accepted: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  observed: 'border-amber-200 bg-amber-50 text-amber-900',
+  rejected: 'border-red-200 bg-red-50 text-red-800',
+  error: 'border-red-200 bg-red-50 text-red-800',
+};
 
 const Comprobantes = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -257,6 +268,7 @@ const Comprobantes = () => {
   const canManualLinkSettlement = (r: TukifacFiscalReceipt) =>
     canLinkSettlement &&
     r.reconciliation_status !== 'descartado' &&
+    r.reconciliation_status !== 'nota_credito' &&
     r.reconciliation_status !== 'vinculado' &&
     (r.settlement_link_status ?? 'pendiente') !== 'vinculado';
 
@@ -513,6 +525,22 @@ const Comprobantes = () => {
                         <div className="space-y-0.5">
                           <span className="block">{recon}</span>
                           {sunat ? <span className="block text-xs text-slate-500">{sunat}</span> : null}
+                          {r.einvoice_status ? (
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${EINVOICE_BADGE[r.einvoice_status] ?? EINVOICE_BADGE.pending}`}
+                              title={r.sunat_message || r.einvoice_last_error || undefined}
+                            >
+                              {EINVOICE_STATUS_LABEL[r.einvoice_status] ?? r.einvoice_status}
+                            </span>
+                          ) : null}
+                          {r.annulled_by_number ? (
+                            <span
+                              className="inline-flex items-center rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700"
+                              title={`Anulado con la nota de crédito ${r.annulled_by_number}`}
+                            >
+                              Anulado · {r.annulled_by_number}
+                            </span>
+                          ) : null}
                         </div>
                       </td>
                       <td className="px-3 py-3 text-slate-600">{origin}</td>

@@ -50,6 +50,10 @@ func Seed() error {
 		}
 	}
 
+	if err := SeedAdminProductCategories(); err != nil {
+		return err
+	}
+
 	if err := SeedFiscalDocumentSeries(); err != nil {
 		return err
 	}
@@ -58,5 +62,24 @@ func Seed() error {
 		return err
 	}
 
+	return nil
+}
+
+// SeedAdminProductCategories crea las categorías base del catálogo de Administración (Servicios y
+// Productos) si ese catálogo aún no tiene ninguna. Es idempotente: no repone las que se borren a propósito
+// una vez que exista al menos una.
+func SeedAdminProductCategories() error {
+	var n int64
+	if err := DB.Model(&models.ProductCategory{}).Where("area = ?", models.ProductAreaAdministracion).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	for i, name := range []string{"Servicios", "Productos"} {
+		if err := DB.Create(&models.ProductCategory{Name: name, Area: models.ProductAreaAdministracion, SortOrder: i, Active: true}).Error; err != nil {
+			return err
+		}
+	}
 	return nil
 }

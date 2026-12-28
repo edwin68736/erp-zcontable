@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { productsService, type Product } from '../services/products';
+import { productsService, productPaths, PRODUCT_AREA_LABEL, type Product, type ProductArea } from '../services/products';
+import ProductCopyDialog from '../components/ProductCopyDialog';
 import { auth } from '../services/auth';
 import { P } from '../rbac/codes';
 import Pagination from '../components/Pagination';
@@ -18,7 +19,11 @@ function parsePositiveInt(value: string | null, fallback: number): number {
   return i;
 }
 
-const Products = () => {
+/** Catálogo de productos y servicios. Cada área del estudio tiene el suyo: la pantalla trabaja solo con el de `area`. */
+const Products = ({ area = 'contabilidad' }: { area?: ProductArea }) => {
+  const paths = productPaths(area);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const canCopy = area === 'administracion' && auth.hasPermission(P.productsCreate);
   const [searchParams, setSearchParams] = useSearchParams();
   const canUpsert = useMemo(
     () => auth.hasPermission(P.productsCreate) || auth.hasPermission(P.productsUpdate),
@@ -57,6 +62,7 @@ const Products = () => {
         q: initialQuery || undefined,
         kind: initialKind || undefined,
         active: initialActive || undefined,
+        area,
         page: initialPage,
         per_page: initialPerPage,
       });
@@ -67,7 +73,7 @@ const Products = () => {
     } finally {
       setLoading(false);
     }
-  }, [initialQuery, initialKind, initialActive, initialPage, initialPerPage]);
+  }, [area, initialQuery, initialKind, initialActive, initialPage, initialPerPage]);
 
   useEffect(() => {
     void loadSystem();
@@ -123,12 +129,29 @@ const Products = () => {
     <div className="space-y-3">
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
-          <PageHeading hint="Catálogo local con campos SUNAT para facturas, boletas, notas de venta y el punto de venta.">Productos y servicios</PageHeading>
+          <PageHeading
+            hint={
+              area === 'administracion'
+                ? 'Catálogo de Administración: lo que se vende en el punto de venta. Es independiente del de Contabilidad.'
+                : 'Catálogo de Contabilidad: lo que se cobra en liquidaciones y comprobantes de pago. Es independiente del de Administración.'
+            }
+          >
+            Productos y servicios · {PRODUCT_AREA_LABEL[area]}
+          </PageHeading>
         </div>
         <div className="flex flex-wrap gap-2">
+          {canCopy ? (
+            <button
+              type="button"
+              onClick={() => setCopyOpen(true)}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50"
+            >
+              <i className="fas fa-copy text-xs"></i> Copiar desde Contabilidad
+            </button>
+          ) : null}
           {canUpsert ? (
             <Link
-              to="/products/new"
+              to={paths.create}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary-600 text-white text-sm font-medium"
             >
               <i className="fas fa-plus text-xs"></i> Nuevo ítem
@@ -249,7 +272,7 @@ const Products = () => {
                       <div className="flex justify-end gap-1.5">
                         {canUpsert ? (
                           <Link
-                            to={`/products/${p.id}/edit`}
+                            to={paths.edit(p.id)}
                             title="Editar"
                             aria-label="Editar"
                             className="inline-flex items-center justify-center w-9 h-9 rounded-full border border-amber-300 text-amber-700 hover:bg-amber-50 transition-colors"
@@ -292,6 +315,17 @@ const Products = () => {
           />
         </div>
       </div>
+
+      {canCopy ? (
+        <ProductCopyDialog
+          open={copyOpen}
+          onClose={() => setCopyOpen(false)}
+          onCopied={() => {
+            setCopyOpen(false);
+            void loadSystem();
+          }}
+        />
+      ) : null}
     </div>
   );
 };

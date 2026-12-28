@@ -13,6 +13,7 @@ import {
   getCachedDocumentSeries,
   getCachedSaleNoteSeries,
   pickDefaultSeries,
+  seriesOptionLabel,
 } from '../services/tukifacSeriesCache';
 import type { Company, Document } from '../types/dashboard';
 import SearchableSelect from '../components/SearchableSelect';
@@ -579,7 +580,7 @@ const PaymentForm = () => {
           const sunat = tukifacKind === 'factura' ? '01' : '03';
           return (r.document_type_id ?? '').trim() === sunat;
         });
-    const d = pickDefaultSeries(rows);
+    const d = pickDefaultSeries(rows, 'contabilidad');
     setComprobanteSeriesId((prev) => {
       if (prev && rows.some((r) => String(r.id) === prev)) return prev;
       return d ? String(d.id) : '';
@@ -857,7 +858,7 @@ const PaymentForm = () => {
                         )
                     ).map((r) => (
                       <option key={r.id} value={String(r.id)}>
-                        {r.number}
+                        {seriesOptionLabel(r)}
                       </option>
                     ))}
                   </select>

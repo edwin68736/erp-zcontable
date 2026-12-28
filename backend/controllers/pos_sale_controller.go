@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"miappfiber/config"
+	"miappfiber/models"
 	"miappfiber/rbac"
 	"miappfiber/services"
 
@@ -73,6 +74,8 @@ func (ctrl *PosSaleController) ListAPI(c fiber.Ctx) error {
 	}
 	list, total, err := ctrl.svc.ListPosSales(services.PosSaleListParams{
 		Page: page, PerPage: perPage, OnlyOwn: onlyOwn, UserID: uid, CompanyID: companyID,
+		DateFrom: c.Query("date_from"), DateTo: c.Query("date_to"), Status: c.Query("status"),
+		Area: c.Query("area"), Kind: c.Query("kind"), Search: c.Query("q"), SellerID: queryUint(c, "seller_id"),
 	})
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
@@ -142,7 +145,7 @@ func (ctrl *PosSaleController) ListProductsAPI(c fiber.Ctx) error {
 		}
 	}
 	items, total, err := ctrl.product.ListPaged(services.ProductListParams{
-		Query: q, Kind: kind, Active: "1",
+		Query: q, Kind: kind, Active: "1", Area: models.ProductAreaAdministracion,
 	}, page, perPage)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})

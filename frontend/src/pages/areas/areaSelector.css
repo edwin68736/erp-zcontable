@@ -1,0 +1,312 @@
+/* Selector de áreas (/): escena propia, independiente del Inicio (pages/home). Comparte solo el dibujo del robot
+ * (components/home/robot.css), que usa --hm-x / --hm-y (los escribe useAreaScene), --hm-cy y --hm-s. */
+
+.as-root {
+  --hm-x: 0;
+  --hm-y: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  border-radius: 1rem;
+  min-height: calc(100vh - 6rem);
+  color: #0f172a;
+  background-color: #2b3a37;
+  background-size: cover;
+  background-position: center;
+}
+.as-root::before {
+  /* Velo oscuro para que el texto blanco se lea sobre cualquier foto. */
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(8, 28, 23, 0.55) 0%, rgba(8, 28, 23, 0.1) 40%, rgba(8, 28, 23, 0.05) 100%);
+  pointer-events: none;
+}
+.as-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: 1 0 auto;
+  padding: 12px 16px;
+}
+.as-stagewrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  container-type: inline-size;
+}
+.as-stage {
+  position: relative;
+  /* Todo el escenario se calcula con el ancho disponible (cqi = 1 % del ancho de .as-stagewrap). */
+  --hm-h: clamp(500px, min(calc(58cqi + 250px), calc(100vh - 11.5rem)), 800px);
+  --hm-cy: calc(var(--hm-h) * 0.56); /* centro vertical del robot y del anillo de tarjetas */
+  --hm-s: 1; /* escala del robot y la plataforma */
+  --as-rx: min(400px, calc(50cqi - 140px)); /* radio horizontal */
+  --as-ry: calc(var(--hm-h) * 0.33); /* radio vertical */
+  --as-cardw: 272px; /* ancho de cada tarjeta */
+  --as-gap: 215px; /* distancia mínima del centro al centro de una tarjeta: deja libre al robot */
+  height: var(--hm-h);
+}
+
+/* ---- saludo ---- */
+.as-bubble {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 0;
+  width: 318px;
+  max-width: 100%;
+  z-index: 4;
+  box-sizing: border-box;
+  padding: 16px 22px;
+  border-radius: 28px;
+  background: rgba(8, 74, 52, 0.86);
+  border: 1.5px solid #5eeab0;
+  box-shadow: 0 0 28px rgba(52, 211, 153, 0.35);
+  color: #fff;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.as-bubble-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.as-bubble-sub {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 500;
+  color: #d9f6e8;
+}
+
+/* ---- áreas en órbita ---- */
+/* AreaSelector calcula para cada tarjeta el lado (--as-sx: -1 izquierda, 0 centro, 1 derecha), el |coseno| del ángulo
+   (--as-axa) y el seno (--as-ay); --as-gap evita que queden encima del robot. */
+.as-node {
+  position: absolute;
+  left: calc(50% + var(--as-sx, 0) * max(var(--as-axa, 0) * var(--as-rx), var(--as-gap)));
+  top: calc(var(--hm-cy) + var(--as-ay, 1) * var(--as-ry));
+  width: var(--as-cardw);
+  margin: -30px 0 0 calc(var(--as-cardw) / -2);
+  z-index: 3;
+  --as-d: 14;
+  transform: translate(calc(var(--hm-x) * var(--as-d) * 1px), calc(var(--hm-y) * var(--as-d) * 0.6px));
+  transition: transform 0.25s ease-out;
+}
+.as-art {
+  position: absolute;
+  left: 50%;
+  top: -68px;
+  width: 96px;
+  height: 72px;
+  margin-left: -48px;
+  filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.35));
+  pointer-events: none;
+  object-fit: contain;
+}
+.as-card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 16px 18px;
+  border-radius: 22px;
+  background: rgba(8, 74, 52, 0.86);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid #5eeab0;
+  box-shadow: 0 0 20px rgba(52, 211, 153, 0.3);
+  color: #fff;
+  text-decoration: none;
+  transition: transform 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.as-card:hover {
+  transform: translateY(-4px) scale(1.03);
+  background: rgba(13, 104, 74, 0.94);
+  box-shadow: 0 0 28px rgba(52, 211, 153, 0.55);
+  color: #fff;
+}
+.as-card:focus-visible {
+  outline: 3px solid #7ef0c0;
+  outline-offset: 2px;
+}
+.as-card--soon {
+  background: rgba(31, 74, 69, 0.88);
+  border-color: #6fb9ac;
+}
+.as-card--soon:hover {
+  background: rgba(40, 92, 86, 0.94);
+}
+.as-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.as-ico {
+  flex: 0 0 46px;
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  color: #fff;
+}
+.as-chip {
+  font-size: 11px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(126, 240, 192, 0.2);
+  color: #b9f5dc;
+}
+.as-card--soon .as-chip {
+  background: rgba(255, 255, 255, 0.14);
+  color: #e6efec;
+}
+.as-title {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.as-desc {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #cfeadd;
+}
+.as-go {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #7ef0c0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.as-go i {
+  transition: transform 0.15s;
+}
+.as-card:hover .as-go i {
+  transform: translateX(3px);
+}
+.as-notice {
+  position: relative;
+  z-index: 2;
+  margin: 0 16px 16px;
+  padding: 20px 24px;
+  border-radius: 22px;
+  font-size: 14px;
+  color: #78350f;
+  background: #fffbeb;
+  box-shadow: 0 14px 36px rgba(4, 30, 22, 0.28);
+}
+.as-notice p {
+  margin: 0;
+}
+.as-notice p + p {
+  margin-top: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .as-root *,
+  .as-root *::before,
+  .as-root *::after {
+    transition: none !important;
+  }
+}
+
+/* Ventanas bajas: el robot se achica para no chocar con el saludo. */
+@media (max-height: 780px) {
+  .as-stage {
+    --hm-s: 0.78;
+  }
+}
+
+/* Los tramos se miden sobre el propio escenario (no la ventana). */
+
+/* Escenario mediano (≈600–860px): robot y plataforma al 60 %, tarjetas más angostas, sin ilustraciones. */
+@container (max-width: 860px) {
+  .as-stage {
+    --hm-s: 0.6;
+    --as-cardw: 220px;
+    --as-gap: 190px;
+    --as-rx: min(400px, calc(50cqi - 112px));
+    --hm-h: clamp(480px, min(calc(58cqi + 180px), calc(100vh - 11.5rem)), 720px);
+  }
+  .as-art {
+    display: none;
+  }
+  .as-card {
+    padding: 14px 16px;
+  }
+  .as-title {
+    font-size: 18px;
+  }
+  .as-bubble {
+    width: 250px;
+    padding: 10px 16px;
+  }
+  .as-bubble-title {
+    font-size: 19px;
+  }
+  .as-bubble-sub {
+    font-size: 14px;
+    margin-top: 2px;
+  }
+}
+
+/* Escenario angosto (≤600px): las tarjetas pasan a una columna debajo del robot para no taparlo. */
+@container (max-width: 600px) {
+  .as-art {
+    display: block;
+  }
+  .as-stage {
+    height: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 64px 14px;
+    padding-bottom: 12px;
+    --hm-cy: 250px;
+  }
+  .as-node {
+    position: relative !important;
+    left: auto !important;
+    top: auto !important;
+    width: auto;
+    margin: 0;
+    transform: none;
+  }
+  .as-art {
+    left: auto;
+    right: 8px;
+    margin-left: 0;
+    top: -54px;
+    transform: scale(0.8);
+    transform-origin: right bottom;
+  }
+  /* En cuadrícula (teléfonos) el robot cabe entero en el ancho: se escala y su centro pasa a ser fijo. */
+  .as-stage .hm-robotwrap {
+    position: relative;
+    height: 450px;
+    order: -1;
+    transform: scale(0.82);
+    transform-origin: 50% 250px;
+  }
+  .as-stage .hm-platform {
+    top: calc(var(--hm-cy) + 12px);
+    bottom: auto;
+  }
+  .as-bubble {
+    position: relative;
+    left: auto;
+    top: auto;
+    transform: none;
+    width: auto;
+    order: -2;
+  }
+}

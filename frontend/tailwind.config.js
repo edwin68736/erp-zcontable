@@ -34,6 +34,8 @@ export default {
         'panel-backdrop': '200',
         panel: '210',
         dialog: '300',
+        // La confirmación de contraseña se abre encima de cualquier diálogo (p. ej. «Anular con nota de crédito»).
+        reauth: '350',
         toast: '400'
       },
       // Antes: text-[9px]/[10px]/[11px]/[13px]/[15px] repartidos a mano

@@ -55,7 +55,7 @@ func seedPPICompany(t *testing.T, db *gorm.DB, ruc string) models.Company {
 
 func seedPPISeries(t *testing.T, db *gorm.DB, sunatCode, series string) models.FiscalDocumentSeries {
 	t.Helper()
-	s := models.FiscalDocumentSeries{Name: "Serie " + series, SunatCode: sunatCode, Series: series, CurrentNumber: 0, Active: true}
+	s := models.FiscalDocumentSeries{Name: "Serie " + series, SunatCode: sunatCode, Series: series, CurrentNumber: 0, Active: true, Area: "administracion"}
 	if err := db.Create(&s).Error; err != nil {
 		t.Fatalf("seed series: %v", err)
 	}
@@ -428,5 +428,38 @@ func TestIssuePosSale_PaymentIntegration_LinkedPaymentID_NeverPending(t *testing
 	var pay models.Payment
 	if err := db.First(&pay, *rec.LinkedPaymentID).Error; err != nil {
 		t.Fatalf("el Payment enlazado debe existir realmente: %v", err)
+	}
+}
+
+// La nota de cada línea se guarda con el comprobante (limpia y recortada), y una línea sin nota queda sin ella.
+func TestIssuePosSale_PaymentIntegration_ItemNotePersisted(t *testing.T) {
+	db := setupPosPaymentIntegrationTestDB(t)
+	co := seedPPICompany(t, db, "20920000077")
+	seedPPISeries(t, db, "03", "B001")
+	svc := NewPosSaleService()
+
+	withNote := ppiManualLine(60)
+	withNote.ItemNote = "  Período   enero–marzo\n entrega en oficina "
+	withoutNote := ppiManualLine(40)
+
+	rec, err := svc.IssuePosSale(0, PosSaleIssueInput{
+		Kind: "boleta", CompanyID: co.ID, Lines: []PosSaleLineInput{withNote, withoutNote},
+		PaymentMethod: "efectivo",
+	}, false)
+	if err != nil {
+		t.Fatalf("IssuePosSale: %v", err)
+	}
+	var lines []models.FiscalReceiptLine
+	if err := db.Where("fiscal_receipt_id = ?", rec.ID).Order("sort_order").Find(&lines).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("líneas: %d", len(lines))
+	}
+	if lines[0].ItemNote != "Período enero–marzo entrega en oficina" {
+		t.Errorf("nota línea 1: %q", lines[0].ItemNote)
+	}
+	if lines[1].ItemNote != "" {
+		t.Errorf("la línea sin nota debía quedar vacía: %q", lines[1].ItemNote)
 	}
 }

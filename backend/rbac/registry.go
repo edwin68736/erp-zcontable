@@ -32,6 +32,8 @@ const (
 	ModSupervisores = "supervisores"
 	ModVentas       = "ventas"
 	ModEstudio      = "estudio"
+	// ModAdministracion permisos propios del área Administración.
+	ModAdministracion = "administracion"
 )
 
 // registryDefs — catálogo declarativo completo. El ORDEN define el orden en la matriz.
@@ -56,6 +58,7 @@ var registryDefs = []PermDef{
 	{CompaniesUpdate, ModFinanzas, "Empresas", "Editar empresa"},
 	{CompaniesStatus, ModFinanzas, "Empresas", "Cambiar estado de empresa"},
 	{CompaniesDelete, ModFinanzas, "Empresas", "Eliminar empresa"},
+	{CompaniesManagerUpdate, ModFinanzas, "Empresas", "Registrar gerente y fecha de nacimiento"},
 	{CompaniesValidateRUC, ModFinanzas, "Empresas", "Validar RUC SUNAT"},
 	{CompaniesValidateDNI, ModFinanzas, "Empresas", "Consultar DNI (RENIEC)"},
 	{CompaniesNextCode, ModFinanzas, "Empresas", "Siguiente código interno"},
@@ -92,6 +95,7 @@ var registryDefs = []PermDef{
 	{FiscalReceiptsLinkPayment, ModFinanzas, "Comprobantes", "Vincular pago a comprobante"},
 	{FiscalReceiptsPatchTax, ModFinanzas, "Comprobantes", "Asociar liquidación a comprobante"},
 	{FiscalReceiptsDiscard, ModFinanzas, "Comprobantes", "Descartar comprobante fiscal"},
+	{FiscalReceiptsCreditNote, ModFinanzas, "Comprobantes", "Anular comprobante electrónico con nota de crédito"},
 
 	{PaymentsView, ModFinanzas, "Pagos", "Ver pagos"},
 	{PaymentsCreate, ModFinanzas, "Pagos", "Registrar pago"},
@@ -188,6 +192,17 @@ var registryDefs = []PermDef{
 	{FiscalSeriesManage, ModEstudio, "Series y correlativos", "Gestionar series y correlativos"},
 
 	{AccessStudio, ModEstudio, "Alcance del estudio", "Ver TODAS las empresas del estudio (ignora el filtro por asignación)"},
+	{AccessAccounting, ModEstudio, "Áreas del estudio", "Entrar al área Contabilidad"},
+	{AccessAdministration, ModEstudio, "Áreas del estudio", "Entrar al área Administración"},
+
+	// ───────────── Administración ─────────────
+	{AdminCalendarView, ModAdministracion, "Calendario", "Ver el calendario de Administración"},
+	{AdminCalendarManage, ModAdministracion, "Calendario", "Crear, editar y eliminar eventos del calendario de Administración"},
+	{AdminBirthdaysView, ModAdministracion, "Cumpleaños", "Ver el control de cumpleaños de gerentes de empresas"},
+	{BooksView, ModAdministracion, "Archivos contables", "Ver el inventario de libros contables y societarios, y sus entregas"},
+	{BooksManage, ModAdministracion, "Archivos contables", "Registrar y editar libros, imprimir etiquetas y archivarlos"},
+	{BooksLoan, ModAdministracion, "Archivos contables", "Entregar libros a los clientes y registrar su devolución"},
+	{BooksCatalog, ModAdministracion, "Archivos contables", "Administrar los tipos de libro"},
 }
 
 // ─────────────────────────── Roles del sistema ────────────────────────────
@@ -232,7 +247,7 @@ var supervisorDeny = []string{
 
 // contadorDeny lo que NO tiene Contador (además de todo el módulo supervisores, ver contadorCodes).
 var contadorDeny = []string{
-	AccessStudio,
+	AccessStudio, AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog,
 	UsersView, UsersCreate, UsersUpdate, UsersDelete,
 	RBACRolesView, RBACRolesManage, RBACPermissionsCatalog,
 	SettingsFirmView, SettingsFirmUpdate, SettingsFirmUploadLogo, SettingsFirmUploadBankLogo, SettingsFirmUploadPaymentQR,
@@ -247,8 +262,9 @@ var contadorDeny = []string{
 
 // asistenteCodes lista cerrada del rol Asistente.
 var asistenteCodes = []string{
+	AccessAccounting,
 	DashboardView,
-	CompaniesView, CompaniesAssignAssistant,
+	CompaniesView, CompaniesAssignAssistant, CompaniesManagerUpdate,
 	ContactsView, ContactsCreate, ContactsUpdate, ContactsDelete,
 	DocumentsView,
 	PaymentsView, PaymentsCreate, PaymentsIssueComprobante, PaymentsUploadAttachment,
@@ -271,6 +287,7 @@ var asistenteCodes = []string{
 
 // analistaCodes lista cerrada del rol Analista (avance de trabajo; sin asignar).
 var analistaCodes = []string{
+	AccessAccounting, CompaniesManagerUpdate,
 	SupervisorsDashboardView, SupervisorsPeriodsView,
 	SupervisorsControlsView, SupervisorsControlsUpdate,
 	SupervisorsDeclarationsView, SupervisorsDeclarationsUpdate,
@@ -285,6 +302,7 @@ var analistaCodes = []string{
 
 // emisorCodes lista cerrada del rol Emisor de Comprobantes (POS).
 var emisorCodes = []string{
+	AccessAccounting, AccessAdministration, // Facturación (punto de venta) es del área Administración
 	SalesEmit, SalesHistory, SalesCatalogPick, SalesCompaniesPick, SalesLinePriceEdit,
 	SettingsFirmBrandingView,
 }
@@ -363,7 +381,8 @@ func administradorCodes() []string {
 // para poder diferenciarlos sin tocar Administrador si en el futuro hace falta.
 func gerenciaSupervisorCodes() []string {
 	deny := append([]string(nil), supervisorDeny...)
-	deny = append(deny, FinanceSunatDueDatesManage, SupervisorsPdt621ReceiveAny, SecurityEventsView, SecurityDevicesManage)
+	deny = append(deny, FinanceSunatDueDatesManage, SupervisorsPdt621ReceiveAny, SecurityEventsView, SecurityDevicesManage,
+		AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog)
 	return codesExcept(deny)
 }
 

@@ -79,6 +79,11 @@ func main() {
 		log.Printf("backfill payment_allocations: %v", err)
 	}
 
+	// Área de los comprobantes y pagos anteriores a la separación Contabilidad / Administración.
+	if err := database.BackfillRecordAreas(nil); err != nil {
+		log.Printf("backfill areas: %v", err)
+	}
+
 	// Consultas de ITF guardadas con los importes mal leídos (formato peruano «78.000,00»): se recalculan desde sus filas.
 	if n, err := services.RepairItfHistoryAmounts(); err != nil {
 		log.Printf("repair itf_history: %v", err)
@@ -95,6 +100,10 @@ func main() {
 	} else {
 		services.Authz().InvalidateAll()
 		log.Print("seed rbac: OK (caché de permisos reiniciada)")
+	}
+
+	if err := services.SeedBookTypes(database.DB); err != nil {
+		log.Printf("ERROR seed tipos de libro: %v", err)
 	}
 
 	app := fiber.New()
@@ -121,6 +130,7 @@ func main() {
 	services.StartAuthEventsPurgeLoop()
 	services.StartSupervisorAutomationLoop()
 	services.StartSunatBuzonNightlySync()
+	services.StartEInvoiceWorker()
 	// Descargas de comprobantes (SIRE) que quedaron a medias por un reinicio: se retoman solas.
 	services.NewSireCpeService().ResumePending()
 

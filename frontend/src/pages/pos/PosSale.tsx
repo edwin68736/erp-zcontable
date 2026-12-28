@@ -5,6 +5,7 @@ import { Link, Navigate } from 'react-router-dom';
 import ProductPickerModal from '../../components/ProductPickerModal';
 import { productLabel, productUnitPrice } from '../../components/productPickerUtils';
 
+import PosLineNoteDialog from '../../components/pos/PosLineNoteDialog';
 import PosPaymentSplit, { type PosPaymentRow } from '../../components/pos/PosPaymentSplit';
 
 
@@ -19,6 +20,9 @@ import { auth } from '../../services/auth';
 import { P } from '../../rbac/codes';
 
 import PosReceiptModal from '../../components/pos/PosReceiptModal';
+import PosSalePreviewModal from '../../components/pos/PosSalePreviewModal';
+import { buildPosSaleDraft, localIsoDate, validateDraft } from '../../components/pos/posSaleDraft';
+import type { SeriesArea } from '../../services/tukifacSeriesCache';
 import PosQuickClientModal from '../../components/pos/PosQuickClientModal';
 
 import { configService } from '../../services/config';
@@ -55,9 +59,25 @@ const newPaymentRow = (amount = ''): PosPaymentRow => ({
 
 const DEFAULT_KIND = 'sale_note' as const;
 
+/** Igual que fiscal_receipt_lines.item_note (varchar 255). */
+const ITEM_NOTE_MAX = 255;
+
+const KIND_OPTIONS: { value: 'sale_note' | 'boleta' | 'factura'; label: string }[] = [
+  { value: 'sale_note', label: 'Nota de venta' },
+  { value: 'boleta', label: 'Boleta' },
+  { value: 'factura', label: 'Factura' },
+];
 
 
-const PosSale = () => {
+
+type PosSaleProps = {
+  /** Área que vende: define las series, el catálogo y las rutas. Administración por defecto. */
+  area?: SeriesArea;
+};
+
+const PosSale = ({ area = 'administracion' }: PosSaleProps) => {
+  const areaName = area === 'administracion' ? 'Administración' : 'Contabilidad';
+  const salesPath = area === 'administracion' ? '/administracion/ventas' : '/ventas';
 
   const canEditPrice = auth.hasPermission(P.salesLinePriceEdit);
 
@@ -91,6 +111,12 @@ const PosSale = () => {
 
   const [issuedReceipt, setIssuedReceipt] = useState<PosSaleDetail | null>(null);
 
+  // Vista previa: foto de la venta tal como está al pulsar el botón (no cambia mientras se mira).
+  const [previewDraft, setPreviewDraft] = useState<PosSaleDetail | null>(null);
+
+  // Línea cuya nota se está editando (clave) y el texto en edición.
+  const [noteEditKey, setNoteEditKey] = useState<string | null>(null);
+
   const [clientSearchQuery, setClientSearchQuery] = useState('');
   const [quickClientOpen, setQuickClientOpen] = useState(false);
   const [quickClientSeed, setQuickClientSeed] = useState('');
@@ -113,9 +139,13 @@ const PosSale = () => {
 
   const seriesForKind = useMemo(
 
-    () => series.filter((s) => s.sunat_code === sunatForKind && s.active),
+    // Cada área vende con sus series: solo las suyas, con la «por defecto» primero.
+    () =>
+      series
+        .filter((s) => s.sunat_code === sunatForKind && s.active && (s.area ?? 'contabilidad') === area)
+        .sort((a, b) => Number(Boolean(b.is_default)) - Number(Boolean(a.is_default))),
 
-    [series, sunatForKind],
+    [series, sunatForKind, area],
 
   );
 
@@ -188,6 +218,8 @@ const PosSale = () => {
   const resetSaleForm = useCallback(() => {
 
     setLines([]);
+
+    setNoteEditKey(null);
 
     setNotes('');
 
@@ -401,7 +433,19 @@ const PosSale = () => {
 
 
 
-  const removeLine = (key: string) => setLines((prev) => prev.filter((l) => l.key !== key));
+  const removeLine = (key: string) => {
+    setLines((prev) => prev.filter((l) => l.key !== key));
+    if (noteEditKey === key) setNoteEditKey(null);
+  };
+
+  const noteLine = noteEditKey ? lines.find((l) => l.key === noteEditKey) : undefined;
+
+  const saveNote = (raw: string) => {
+    if (noteEditKey == null) return;
+    const note = raw.replace(/\s+/g, ' ').trim().slice(0, ITEM_NOTE_MAX);
+    updateLine(noteEditKey, { itemNote: note || undefined });
+    setNoteEditKey(null);
+  };
 
 
 
@@ -437,6 +481,33 @@ const PosSale = () => {
 
 
 
+  const openPreview = () => {
+    const company = companies.find((c) => String(c.id) === companyId) ?? null;
+    const problem = validateDraft({ company, lines });
+    if (problem) {
+      notify.warning('Falta completar la venta', problem);
+      return;
+    }
+    setError('');
+    setPreviewDraft(
+      buildPosSaleDraft({
+        sunatCode: sunatForKind,
+        company,
+        lines,
+        payments: paymentRows
+          .map((r) => ({
+            method: r.method,
+            amount: Number(String(r.amount).replace(',', '.')),
+            operationNumber: r.operationNumber,
+          }))
+          .filter((p) => Number.isFinite(p.amount) && p.amount > 0),
+        notes,
+        sellerName: auth.getUser()?.name,
+        issueDate: localIsoDate(),
+      }),
+    );
+  };
+
   const emit = async () => {
 
     const cid = Number(companyId);
@@ -471,7 +542,7 @@ const PosSale = () => {
 
     if (!sid) {
 
-      setError('No hay serie activa para este tipo de comprobante');
+      setError(`No hay una serie activa de ${areaName} para este tipo de comprobante. Créela en Ajustes → Series y correlativos (área ${areaName}).`);
 
       return;
 
@@ -484,6 +555,8 @@ const PosSale = () => {
       setError('');
 
       const rec = await posSalesService.emit({
+
+        area,
 
         kind,
 
@@ -502,6 +575,8 @@ const PosSale = () => {
           unit_price: l.unitPrice,
 
           is_manual: l.isManual,
+
+          item_note: l.itemNote?.trim() || undefined,
 
         })),
 
@@ -567,7 +642,7 @@ const PosSale = () => {
 
   if (!auth.hasPermission(P.salesEmit)) {
 
-    return <Navigate to="/pos/history" replace />;
+    return <Navigate to={`${salesPath}/historial`} replace />;
 
   }
 
@@ -585,7 +660,7 @@ const PosSale = () => {
 
         </div>
 
-        <Link to="/pos/history" className="text-sm text-primary-700 font-medium">
+        <Link to={`${salesPath}/historial`} className="text-sm text-primary-700 font-medium">
 
           Ver historial →
 
@@ -719,6 +794,25 @@ const PosSale = () => {
 
                       ) : null}
 
+                      <button
+                        type="button"
+                        onClick={() => setNoteEditKey(ln.key)}
+                        title={ln.itemNote ? `Nota: ${ln.itemNote}` : 'Agregar nota a esta línea'}
+                        aria-label={ln.itemNote ? 'Editar nota de la línea' : 'Agregar nota a la línea'}
+                        aria-haspopup="dialog"
+                        className={`ml-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md border align-middle text-xs transition-colors ${
+                          ln.itemNote
+                            ? 'border-primary-600 bg-primary-600 text-white hover:bg-primary-700'
+                            : 'border-primary-200 bg-primary-50 text-primary-700 hover:bg-primary-100'
+                        }`}
+                      >
+                        <i className="fas fa-note-sticky" aria-hidden />
+                      </button>
+
+                      {ln.itemNote ? (
+                        <span className="mt-0.5 block text-[11px] italic text-slate-500">Nota: {ln.itemNote}</span>
+                      ) : null}
+
                     </td>
 
                     <td className="px-2 py-2">
@@ -803,107 +897,105 @@ const PosSale = () => {
 
 
 
-        <div className="space-y-4 xl:col-span-4 2xl:col-span-3 xl:sticky xl:top-4 xl:self-start min-w-0">
+        <div className="space-y-4 xl:col-span-4 2xl:col-span-3 xl:sticky xl:top-4 xl:self-start xl:max-h-[calc(100dvh-2rem)] xl:overflow-y-auto min-w-0">
 
-          <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm space-y-3">
+          <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm space-y-3" aria-label="Procesar pago">
 
-            <label className="block text-sm font-medium text-slate-700">Cliente</label>
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-800">
+              <i className="fas fa-wallet text-primary-600" aria-hidden />
+              Procesar pago
+            </h2>
 
-            <SearchableSelect
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Cliente</label>
+              <div className="flex gap-2">
+                <div className="min-w-0 flex-1">
+                  <SearchableSelect
 
-              value={companyId}
+                    value={companyId}
 
-              onChange={setCompanyId}
+                    onChange={setCompanyId}
 
-              options={[{ value: '', label: 'Seleccione cliente…' }, ...companyOptions]}
+                    options={[{ value: '', label: 'Seleccione cliente…' }, ...companyOptions]}
 
-              placeholder="Buscar cliente"
+                    placeholder="Buscar cliente"
 
-              onQueryChange={setClientSearchQuery}
+                    onQueryChange={setClientSearchQuery}
 
-              emptyStateAction={
-                canAddClient && clientSearchQuery.trim().length >= 2
-                  ? {
-                      label: 'Agregar nuevo cliente',
-                      onClick: () => {
-                        setQuickClientSeed(clientSearchQuery.trim());
-                        setQuickClientOpen(true);
-                      },
+                    emptyStateAction={
+                      canAddClient && clientSearchQuery.trim().length >= 2
+                        ? {
+                            label: 'Agregar nuevo cliente',
+                            onClick: () => {
+                              setQuickClientSeed(clientSearchQuery.trim());
+                              setQuickClientOpen(true);
+                            },
+                          }
+                        : undefined
                     }
-                  : undefined
-              }
-            />
-            {canAddClient ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuickClientSeed('');
-                  setQuickClientOpen(true);
-                }}
-                className="text-sm font-medium text-primary-700 hover:text-primary-800"
-              >
-                <i className="fas fa-user-plus mr-1 text-xs" />
-                Agregar nuevo cliente
-              </button>
-            ) : null}
+                  />
+                </div>
+                {canAddClient ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickClientSeed('');
+                      setQuickClientOpen(true);
+                    }}
+                    title="Agregar nuevo cliente"
+                    className="min-h-[40px] shrink-0 rounded-xl border border-primary-500 px-3 text-xs font-medium text-primary-700 hover:bg-primary-50"
+                  >
+                    Nuevo
+                  </button>
+                ) : null}
+              </div>
+            </div>
 
-            <label className="block text-sm font-medium text-slate-700">Tipo de comprobante</label>
+            <div>
+              <span className="mb-1 block text-xs font-medium text-slate-600">Comprobante</span>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Tipo de comprobante">
+                {KIND_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    onClick={() => setKind(o.value)}
+                    aria-pressed={kind === o.value}
+                    className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
+                      kind === o.value
+                        ? 'border-primary-600 bg-primary-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-            <select
-
-              className="w-full border rounded-lg px-3 py-2 text-sm"
-
-              value={kind}
-
-              onChange={(e) => setKind(e.target.value as typeof kind)}
-
-            >
-
-              <option value="sale_note">Nota de venta</option>
-
-              <option value="boleta">Boleta</option>
-
-              <option value="factura">Factura</option>
-
-            </select>
-
-            {showSeriesPicker ? (
-
-              <>
-
-                <label className="block text-sm font-medium text-slate-700">Serie</label>
-
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Serie</label>
+              {showSeriesPicker ? (
                 <select
-
-                  className="w-full border rounded-lg px-3 py-2 text-sm font-mono"
-
+                  className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-mono font-semibold text-slate-800"
                   value={seriesId}
-
                   onChange={(e) => setSeriesId(e.target.value)}
-
                 >
-
                   {seriesForKind.map((s) => (
-
                     <option key={s.id} value={String(s.id)}>
-
-                      {s.series} → próx. {s.next_number}
-
+                      {s.series}
+                      {s.sends_to_sunat ? ' · SUNAT' : ''} → próx. {s.next_number}
                     </option>
-
                   ))}
-
                 </select>
-
-              </>
-
-            ) : seriesForKind.length === 0 ? (
-
-              <p className="text-xs text-red-600">Sin serie activa para este tipo de comprobante</p>
-
-            ) : null}
-
-
+              ) : seriesForKind.length === 0 ? (
+                <p className="text-xs text-red-600">Sin serie activa de {areaName} para este tipo de comprobante. Créela en Ajustes → Series y correlativos.</p>
+              ) : (
+                <div className="flex min-h-[42px] items-center rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-sm font-mono font-semibold text-slate-800">
+                  {seriesForKind[0].series}
+                  {seriesForKind[0].sends_to_sunat ? <span className="ml-2 font-sans text-xs font-medium text-emerald-700">· SUNAT</span> : null}
+                </div>
+              )}
+            </div>
 
             <PosPaymentSplit
 
@@ -917,11 +1009,9 @@ const PosSale = () => {
 
             />
 
-
-
             <textarea
 
-              className="w-full border rounded-lg px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm placeholder:text-slate-400 focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30"
 
               rows={2}
 
@@ -933,40 +1023,28 @@ const PosSale = () => {
 
             />
 
-          </section>
-
-
-
-          <section className="rounded-xl border border-primary-200 bg-primary-50/40 p-4 space-y-2">
-
-            {/* La nota de venta no discrimina IGV: los precios ya lo incluyen, así que solo se muestra el total. */}
+            {/* La nota de venta no discrimina IGV: los precios ya lo incluyen. */}
             {kind !== 'sale_note' ? (
-              <>
-                <div className="flex justify-between text-sm">
-
+              <div className="space-y-1 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs text-slate-500">
+                <div className="flex justify-between">
                   <span>Subtotal</span>
-
                   <span className="tabular-nums">S/ {formatAmount(totals.subtotal)}</span>
-
                 </div>
-
-                <div className="flex justify-between text-sm">
-
+                <div className="flex justify-between">
                   <span>IGV (18%)</span>
-
                   <span className="tabular-nums">S/ {formatAmount(totals.tax)}</span>
-
                 </div>
-              </>
+              </div>
             ) : null}
 
-            <div className="flex justify-between text-lg font-bold text-primary-800 border-t border-primary-200 pt-2">
-
-              <span>Total</span>
-
-              <span className="tabular-nums">S/ {formatAmount(totals.total)}</span>
-
-            </div>
+            <button
+              type="button"
+              disabled={saving || lines.length === 0 || totals.total <= 0}
+              onClick={openPreview}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-sm font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <i className="fas fa-eye" /> Vista previa
+            </button>
 
             <button
 
@@ -976,11 +1054,11 @@ const PosSale = () => {
 
               onClick={() => void emit()}
 
-              className="w-full mt-2 py-3 rounded-full bg-primary-600 text-white font-semibold disabled:opacity-50"
+              className="w-full rounded-xl bg-primary-600 py-3 text-sm font-semibold text-white transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:bg-slate-300"
 
             >
 
-              {saving ? 'Emitiendo…' : 'Emitir comprobante'}
+              {saving ? 'Emitiendo…' : `Emitir comprobante · S/ ${formatAmount(totals.total)}`}
 
             </button>
 
@@ -992,7 +1070,7 @@ const PosSale = () => {
 
 
 
-      <ProductPickerModal open={pickerOpen} onClose={() => setPickerOpen(false)} onPick={addProduct} />
+      <ProductPickerModal open={pickerOpen} onClose={() => setPickerOpen(false)} onPick={addProduct} area={area} />
 
 
 
@@ -1005,6 +1083,7 @@ const PosSale = () => {
         firm={firm}
 
         variant="post_sale"
+        historyPath={`${salesPath}/historial`}
 
         onClose={() => {
 
@@ -1012,6 +1091,14 @@ const PosSale = () => {
 
         }}
 
+      />
+
+      <PosSalePreviewModal
+        open={previewDraft !== null}
+        draft={previewDraft}
+        firm={firm}
+        kindLabel={KIND_OPTIONS.find((o) => o.value === kind)?.label ?? 'Comprobante'}
+        onClose={() => setPreviewDraft(null)}
       />
 
       <PosQuickClientModal
@@ -1027,13 +1114,18 @@ const PosSale = () => {
         }}
       />
 
+      {noteLine ? (
+        <PosLineNoteDialog
+          description={noteLine.description}
+          initialNote={noteLine.itemNote ?? ''}
+          maxLength={ITEM_NOTE_MAX}
+          onSave={saveNote}
+          onClose={() => setNoteEditKey(null)}
+        />
+      ) : null}
     </div>
-
   );
-
 };
-
-
 
 export default PosSale;
 

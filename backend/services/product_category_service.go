@@ -16,15 +16,16 @@ func NewProductCategoryService() *ProductCategoryService {
 	return &ProductCategoryService{}
 }
 
-func (s *ProductCategoryService) ListActive() ([]models.ProductCategory, error) {
+// ListActive devuelve las categorías activas del catálogo (área) indicado; vacío = contabilidad.
+func (s *ProductCategoryService) ListActive(area string) ([]models.ProductCategory, error) {
 	var list []models.ProductCategory
-	err := database.DB.Where("active = ?", true).Order("sort_order ASC, name ASC").Find(&list).Error
+	err := database.DB.Where("active = ? AND area = ?", true, models.NormalizeProductArea(area)).Order("sort_order ASC, name ASC").Find(&list).Error
 	return list, err
 }
 
-func (s *ProductCategoryService) ListAll() ([]models.ProductCategory, error) {
+func (s *ProductCategoryService) ListAll(area string) ([]models.ProductCategory, error) {
 	var list []models.ProductCategory
-	err := database.DB.Order("sort_order ASC, name ASC").Find(&list).Error
+	err := database.DB.Where("area = ?", models.NormalizeProductArea(area)).Order("sort_order ASC, name ASC").Find(&list).Error
 	return list, err
 }
 
@@ -40,6 +41,13 @@ func (s *ProductCategoryService) Create(input *models.ProductCategory) error {
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" {
 		return errors.New("el nombre es requerido")
+	}
+	input.Area = models.NormalizeProductArea(input.Area)
+	var dup int64
+	database.DB.Model(&models.ProductCategory{}).
+		Where("area = ? AND LOWER(TRIM(name)) = ?", input.Area, strings.ToLower(input.Name)).Count(&dup)
+	if dup > 0 {
+		return errors.New("ya existe una categoría con ese nombre en este catálogo")
 	}
 	return database.DB.Create(input).Error
 }

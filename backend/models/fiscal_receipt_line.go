@@ -19,6 +19,8 @@ type FiscalReceiptLine struct {
 	ProductName      string    `gorm:"size:255;not null" json:"product_name"`
 	Description      string    `gorm:"type:text;not null" json:"description"`
 	InternalCode     string    `gorm:"size:64" json:"internal_code,omitempty"`
+	// ItemNote: nota que el vendedor agrega a esta línea (no cambia la descripción del producto). Máx. 255.
+	ItemNote         string    `gorm:"size:255" json:"item_note,omitempty"`
 	UnitTypeID       string    `gorm:"size:10" json:"unit_type_id,omitempty"`
 	Quantity         float64   `gorm:"type:decimal(15,4);not null;default:1" json:"quantity"`
 	UnitPrice        float64   `gorm:"type:decimal(15,2);not null" json:"unit_price"`

@@ -7,7 +7,7 @@ type Props = {
 };
 
 /** Bloquea rutas por permiso real (no solo ocultar menú). */
-const PermissionRoute = ({ permission, redirectTo = '/pos' }: Props) => {
+const PermissionRoute = ({ permission, redirectTo = '/administracion/ventas' }: Props) => {
   if (!auth.hasPermission(permission)) {
     return <Navigate to={redirectTo} replace />;
   }

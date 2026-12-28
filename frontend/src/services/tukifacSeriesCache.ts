@@ -36,10 +36,12 @@ function mapRows(rows: Awaited<ReturnType<typeof fiscalDocumentSeriesService.lis
     id: row.id,
     document_type_id: row.sunat_code,
     number: row.series,
-    is_default: row.series.endsWith('01'),
+    is_default: row.is_default ?? false,
     establishment_id: 1,
     next_number: row.next_number,
     name: row.name,
+    area: row.area,
+    sends_to_sunat: row.sends_to_sunat ?? false,
   }));
 }
 
@@ -60,18 +62,30 @@ export async function ensureTukifacSeriesCached(): Promise<void> {
   return inflight;
 }
 
-export function getCachedDocumentSeries(): TukifacSeriesItem[] {
-  const all = readJson(FISCAL_SERIES_SESSION_KEY) ?? [];
-  return all.filter((r) => r.document_type_id === '01' || r.document_type_id === '03');
+export type SeriesArea = 'contabilidad' | 'administracion';
+
+/** Cada área emite solo con sus series: una serie sin área cuenta como de Contabilidad. */
+function inArea(rows: TukifacSeriesItem[], area: SeriesArea): TukifacSeriesItem[] {
+  return rows.filter((r) => (r.area ?? 'contabilidad') === area);
 }
 
-export function getCachedSaleNoteSeries(): TukifacSeriesItem[] {
+export function getCachedDocumentSeries(area: SeriesArea = 'contabilidad'): TukifacSeriesItem[] {
   const all = readJson(FISCAL_SERIES_SESSION_KEY) ?? [];
-  return all.filter((r) => r.document_type_id === '00');
+  return inArea(all, area).filter((r) => r.document_type_id === '01' || r.document_type_id === '03');
 }
 
-export function pickDefaultSeries(rows: TukifacSeriesItem[]): TukifacSeriesItem | null {
-  if (!rows.length) return null;
-  const def = rows.find((r) => r.is_default);
-  return def ?? rows[0] ?? null;
+export function getCachedSaleNoteSeries(area: SeriesArea = 'contabilidad'): TukifacSeriesItem[] {
+  const all = readJson(FISCAL_SERIES_SESSION_KEY) ?? [];
+  return inArea(all, area).filter((r) => r.document_type_id === '00');
+}
+
+/** Serie propuesta: la «por defecto» del área que emite, o la primera de esa área. Nunca una serie de otra área. */
+export function pickDefaultSeries(rows: TukifacSeriesItem[], area: SeriesArea = 'contabilidad'): TukifacSeriesItem | null {
+  const mine = inArea(rows, area);
+  return mine.find((r) => r.is_default) ?? mine[0] ?? null;
+}
+
+/** Texto de una serie en las listas: «B001 · SUNAT» cuando el comprobante se envía a SUNAT. */
+export function seriesOptionLabel(r: Pick<TukifacSeriesItem, 'number' | 'sends_to_sunat'>): string {
+  return r.sends_to_sunat ? `${r.number} · SUNAT` : r.number;
 }
