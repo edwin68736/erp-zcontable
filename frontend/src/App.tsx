@@ -175,8 +175,8 @@ function App() {
             <Route path="tools/:slug" element={<ToolUnderConstruction />} />
             <Route path="companies" element={guard(P.companiesView, <Companies />)} />
             <Route path="companies/external" element={guard([P.companiesExternalView, P.accessStudio], <ExternalClients />)} />
-            <Route path="companies/new" element={guard(P.companiesView, <CompanyForm />)} />
-            <Route path="companies/:id/edit" element={guard(P.companiesView, <CompanyForm />)} />
+            <Route path="companies/new" element={guard(P.companiesCreate, <CompanyForm />)} />
+            <Route path="companies/:id/edit" element={guard([P.companiesUpdate, P.companiesConvertToStudio], <CompanyForm />)} />
             <Route path="companies/:id/statement" element={guard(P.companiesView, <CompanyStatement />)} />
             <Route path="companies/:companyID/contacts" element={guard(P.companiesView, <CompanyContacts />)} />
             <Route path="companies/:companyID/contacts/new" element={guard(P.companiesView, <CompanyContactForm />)} />
