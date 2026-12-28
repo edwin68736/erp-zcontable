@@ -150,8 +150,8 @@ function App() {
             <Route path="administracion/archivos-contables" element={guard(P.booksView, <BooksPage />)} />
             <Route path="administracion/archivos-contables/entregas" element={guard(P.booksView, <BookLoansPage />)} />
             <Route path="administracion/archivos-contables/tipos" element={guard(P.booksCatalog, <BookTypesPage />)} />
-            <Route path="administracion/ventas" element={guard(P.salesEmit, <PosSale />)} />
-            <Route path="administracion/ventas/historial" element={guard(P.salesHistory, <PosHistory />)} />
+            <Route path="administracion/ventas" element={guard(P.adminSalesEmit, <PosSale />)} />
+            <Route path="administracion/ventas/historial" element={guard(P.adminSalesHistory, <PosHistory />)} />
             <Route path="ventas" element={guard(P.salesEmit, <PosSale area="contabilidad" />)} />
             <Route path="ventas/historial" element={guard(P.salesHistory, <PosHistory area="contabilidad" />)} />
             <Route path="administracion/:slug" element={guard(P.accessAdministration, <AdminSectionPlaceholder />)} />
@@ -198,11 +198,11 @@ function App() {
             <Route path="subscription-plans/new" element={guard(P.subscriptionPlansView, <SubscriptionPlanForm />)} />
             <Route path="subscription-plans/:id/edit" element={guard(P.subscriptionPlansView, <SubscriptionPlanForm />)} />
             <Route path="products" element={guard(P.productsView, <Products area="contabilidad" />)} />
-            <Route path="products/new" element={guard(P.productsView, <ProductForm area="contabilidad" />)} />
-            <Route path="products/:id/edit" element={guard(P.productsView, <ProductForm area="contabilidad" />)} />
-            <Route path="administracion/productos" element={guard(P.productsView, <Products area="administracion" />)} />
-            <Route path="administracion/productos/nuevo" element={guard(P.productsView, <ProductForm area="administracion" />)} />
-            <Route path="administracion/productos/:id/editar" element={guard(P.productsView, <ProductForm area="administracion" />)} />
+            <Route path="products/new" element={guard(P.productsCreate, <ProductForm area="contabilidad" />)} />
+            <Route path="products/:id/edit" element={guard(P.productsUpdate, <ProductForm area="contabilidad" />)} />
+            <Route path="administracion/productos" element={guard(P.adminProductsView, <Products area="administracion" />)} />
+            <Route path="administracion/productos/nuevo" element={guard(P.adminProductsCreate, <ProductForm area="administracion" />)} />
+            <Route path="administracion/productos/:id/editar" element={guard(P.adminProductsUpdate, <ProductForm area="administracion" />)} />
             <Route path="documents/new" element={guard(P.documentsView, <DocumentForm />)} />
             <Route path="documents/:id/edit" element={guard(P.documentsView, <DocumentForm />)} />
             <Route path="payments" element={guard(P.paymentsView, <Payments />)} />
@@ -251,7 +251,7 @@ function App() {
             <Route path="finance/sunat-due-dates" element={guard(P.financeSunatDueDatesView, <SunatDueDatesCalendar />)} />
             <Route path="assistant" element={guard(P.supervisorsControlsView, <AssistantWorkspace />)} />
             <Route path="assistant/dashboard" element={guard(P.supervisorsDashboardView, <AssistantDashboard />)} />
-            <Route path="assistant/companies" element={guard(P.supervisorsControlsView, <AssistantCompaniesPage />)} />
+            <Route path="assistant/companies" element={guard(P.companyCredentialsView, <AssistantCompaniesPage />)} />
             <Route path="assistant/activities" element={<Navigate to="/assistant" replace />} />
             <Route path="assistant/activities/pdt-601" element={guard(P.supervisorsControlsView, <AssistantPdt601ListPage />)} />
             <Route path="assistant/activities/pdt-601/:companyId" element={guard(P.supervisorsControlsView, <AssistantPdt601DetailPage />)} />
@@ -281,7 +281,7 @@ function App() {
             <Route path="settings/firm" element={guard(P.settingsFirmView, <Settings />)} />
             <Route path="settings/activity-configuration" element={guard(P.settingsFirmView, <ActivityConfigurationSettings />)} />
             <Route path="settings/birthday-card" element={guard(P.settingsFirmView, <BirthdayCardSettings />)} />
-            <Route path="settings/fiscal-series" element={guard(P.fiscalSeriesView, <FiscalDocumentSeries />)} />
+            <Route path="settings/fiscal-series" element={guard([P.fiscalSeriesView, P.seriesAdministracionView], <FiscalDocumentSeries />)} />
             <Route path="settings/einvoice" element={guard(P.settingsFirmView, <EInvoiceSettingsPage />)} />
             <Route path="users" element={guard(P.usersView, <Users />)} />
             <Route path="users/roles" element={guard(P.rbacRolesView, <RolePermissions />)} />

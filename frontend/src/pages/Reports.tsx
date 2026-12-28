@@ -105,7 +105,8 @@ const Reports = () => {
       setLoading(true);
       const [res, firm] = await Promise.all([
         reportsService.getFinancialReport(query),
-        configService.getFirmConfig().catch(() => null),
+        // Membrete (nombre y logo): lo puede ver todo rol; la configuración completa es del área Estudio.
+        configService.getFirmBranding().catch(() => null),
       ]);
       setSummary({
         grandDocs: res.total_documents_amount,

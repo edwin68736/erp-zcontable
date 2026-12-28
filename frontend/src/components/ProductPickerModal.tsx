@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { auth } from '../services/auth';
-import { P } from '../rbac/codes';
+import { productPerms, salesPerms } from '../rbac/areaPermissions';
 import { posSalesService } from '../services/posSales';
 import { productsService, type Product, type ProductArea } from '../services/products';
 import { productLabel, productUnitPrice, sortProductsAlphabetically } from './productPickerUtils';
@@ -47,11 +47,10 @@ const ProductPickerModal = ({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      // /pos/products solo devuelve el catálogo de Administración.
-      const usePos =
-        area === 'administracion' && auth.hasPermission(P.salesCatalogPick) && !auth.hasPermission(P.productsView);
+      // Quien solo puede buscar productos para vender (sin ver el catálogo) usa la búsqueda del punto de venta.
+      const usePos = auth.hasPermission(salesPerms(area).catalogPick) && !auth.hasPermission(productPerms(area).view);
       const res = usePos
-        ? await posSalesService.searchProducts(q, page)
+        ? await posSalesService.searchProducts(q, page, area)
         : await productsService.listPaged({
             q: q || undefined,
             kind: kind === 'all' ? undefined : kind,

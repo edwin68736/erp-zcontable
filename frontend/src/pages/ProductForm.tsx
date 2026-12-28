@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { productsService, productPaths, type ProductUpsertInput, type ProductKind, type ProductArea } from '../services/products';
 import { productCategoriesService, type ProductCategory } from '../services/productCategories';
 import { auth } from '../services/auth';
-import { P } from '../rbac/codes';
+import { productPerms } from '../rbac/areaPermissions';
 import SearchableSelect from '../components/SearchableSelect';
 import Input from '../components/ui/Input';
 import { SUNAT_PRODUCT_UNIT_LABEL, SUNAT_SERVICE_UNITS } from '../constants/sunatUnitOfMeasure';
@@ -93,8 +93,8 @@ const ProductForm = ({ area = 'contabilidad' }: { area?: ProductArea }) => {
   const { id } = useParams();
   const editId = id ? Number(id) : null;
   const canUpsert = useMemo(
-    () => auth.hasPermission(P.productsCreate) || auth.hasPermission(P.productsUpdate),
-    [],
+    () => auth.hasPermission(productPerms(area).create) || auth.hasPermission(productPerms(area).update),
+    [area],
   );
 
   const [productKind, setProductKind] = useState<ProductKind>('service');

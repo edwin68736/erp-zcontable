@@ -242,6 +242,8 @@ export interface VoidedPayment extends Omit<Payment, 'voided_at' | 'voided_by' |
 
 export interface TukifacFiscalReceipt {
   id: number;
+  /** Área del comprobante (contabilidad | administracion); define qué permisos aplican sobre él. */
+  area?: string;
   external_id: string;
   company_id: number;
   document_type_id?: string;
@@ -403,6 +405,8 @@ export interface UserRoleBrief {
   id: number;
   code: string;
   name: string;
+  /** Área del rol (contabilidad | administracion | estudio); «todas» = Super usuario. */
+  area?: string;
 }
 
 export interface User {

@@ -139,7 +139,7 @@ const CompanyForm = () => {
         setError('');
         const [c, list, contactsList, plans, suggestedCode] = await Promise.all([
           isEdit && companyId ? companiesService.get(companyId) : Promise.resolve(null),
-          isAdmin ? usersService.list() : Promise.resolve([] as User[]),
+          isAdmin ? usersService.directory() : Promise.resolve([] as User[]),
           isEdit && companyId ? contactsService.listByCompany(companyId) : Promise.resolve([] as Contact[]),
           subscriptionPlansService.list().catch(() => [] as SubscriptionPlan[]),
           !isEdit ? companiesService.getNextInternalCode().catch(() => null as string | null) : Promise.resolve(null),

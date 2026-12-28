@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { saveAs } from 'file-saver';
 import { auth } from '../services/auth';
-import { P } from '../rbac/codes';
+import { permAreaOf, salesPerms } from '../rbac/areaPermissions';
 import { EINVOICE_STATUS_LABEL, einvoiceService, type EInvoiceReceiptState } from '../services/einvoice';
 import type { PosSaleDetail } from '../services/posSales';
 import { extractApiErrorMessage } from '../utils/apiError';
@@ -32,13 +32,13 @@ const EInvoiceStatusBar = ({ receipt, pdfReady, busy, hasXml, hasCdr, state, onR
   const annulledBy = state?.annulled_by_number || receipt.annulled_by_number || '';
   // Una boleta o factura aceptada por SUNAT, sin nota encima, se anula con nota de crédito.
   const canAnnul =
-    auth.hasPermission(P.fiscalReceiptsCreditNote) &&
+    auth.hasPermission(salesPerms(permAreaOf(receipt.area)).annul) &&
     (docType === '01' || docType === '03') &&
     (status === 'accepted' || status === 'observed') &&
     !annulledBy &&
     !creditNote;
   const failedNote = !creditNote && !annulledBy ? (state?.failed_credit_note ?? null) : null;
-  const canRetry = auth.hasPermission(P.paymentsIssueComprobante);
+  const canRetry = auth.hasPermission(salesPerms(permAreaOf(receipt.area)).retry);
   const label = EINVOICE_STATUS_LABEL[status] ?? status;
 
   const download = async (kind: 'xml' | 'cdr') => {

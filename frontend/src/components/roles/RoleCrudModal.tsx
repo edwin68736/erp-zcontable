@@ -11,12 +11,14 @@ type Props = {
   role: RoleRow | null;
   saving: boolean;
   error: string;
+  /** Área en la que se crea el rol (la pestaña activa). */
+  area?: string;
   onClose: () => void;
   onCreate: (input: RoleCreateInput) => Promise<void>;
   onUpdate: (id: number, input: RoleUpdateInput) => Promise<void>;
 };
 
-const RoleCrudModal = ({ open, mode, role, saving, error, onClose, onCreate, onUpdate }: Props) => {
+const RoleCrudModal = ({ open, mode, role, saving, error, area = 'contabilidad', onClose, onCreate, onUpdate }: Props) => {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
 
@@ -41,6 +43,7 @@ const RoleCrudModal = ({ open, mode, role, saving, error, onClose, onCreate, onU
       await onCreate({
         name: name.trim(),
         description: description.trim(),
+        area,
       });
     } else if (role) {
       await onUpdate(role.id, {

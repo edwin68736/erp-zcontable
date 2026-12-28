@@ -130,9 +130,9 @@ export const posSalesService = {
     return res.data?.data ?? [];
   },
 
-  async searchProducts(q: string, page = 1): Promise<{ items: Product[]; pagination: PaginationMeta }> {
+  async searchProducts(q: string, page = 1, area: 'contabilidad' | 'administracion' = 'administracion'): Promise<{ items: Product[]; pagination: PaginationMeta }> {
     const res = await client.get<{ data: Product[]; pagination: PaginationMeta }>('/pos/products', {
-      params: { q: q || undefined, page, per_page: 40, active: '1' },
+      params: { q: q || undefined, page, per_page: 40, active: '1', area },
     });
     return { items: res.data?.data ?? [], pagination: res.data?.pagination ?? { page: 1, per_page: 40, total: 0, total_pages: 0 } };
   },

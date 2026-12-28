@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link, Navigate } from 'react-router-dom';
 import { saveAs } from 'file-saver';
 import { auth } from '../../services/auth';
-import { P } from '../../rbac/codes';
+import { salesPerms } from '../../rbac/areaPermissions';
 import PosReceiptModal from '../../components/pos/PosReceiptModal';
 import SaleDetailModal from '../../components/pos/SaleDetailModal';
 import type { SeriesArea } from '../../services/tukifacSeriesCache';
@@ -76,8 +76,9 @@ const PosHistory = ({ area = 'administracion' }: PosHistoryProps) => {
   }>({});
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const canAnnul = auth.hasPermission(P.fiscalReceiptsCreditNote);
-  const canRetry = auth.hasPermission(P.paymentsIssueComprobante);
+  const sp = salesPerms(area);
+  const canAnnul = auth.hasPermission(sp.annul);
+  const canRetry = auth.hasPermission(sp.retry);
 
   const load = useCallback(
     async (silent = false) => {
@@ -207,7 +208,7 @@ const PosHistory = ({ area = 'administracion' }: PosHistoryProps) => {
     }
   };
 
-  if (!auth.hasPermission(P.salesHistory)) {
+  if (!auth.hasPermission(sp.history)) {
     return <Navigate to={salesPath} replace />;
   }
 
@@ -252,13 +253,15 @@ const PosHistory = ({ area = 'administracion' }: PosHistoryProps) => {
         <div>
           <PageHeading hint={`Ventas emitidas desde el punto de venta de ${area === 'administracion' ? 'Administración' : 'Contabilidad'}`}>Mis comprobantes</PageHeading>
         </div>
-        <Link
-          to={salesPath}
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-primary-700"
-        >
-          <i className="fas fa-plus text-xs" />
-          Nueva venta
-        </Link>
+        {auth.hasPermission(sp.emit) ? (
+          <Link
+            to={salesPath}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-primary-700"
+          >
+            <i className="fas fa-plus text-xs" />
+            Nueva venta
+          </Link>
+        ) : null}
       </div>
 
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">

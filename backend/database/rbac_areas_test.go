@@ -3,131 +3,113 @@ package database
 import (
 	"testing"
 
+	"gorm.io/gorm"
+
 	"miappfiber/models"
 	"miappfiber/rbac"
 )
 
-// TestAreas_matrizCanonica: todos los roles de sistema entran a Contabilidad (todo lo que existía quedó ahí); a
-// Administración entra quien puede usar Facturación (permisos de venta): todos salvo Asistente y Analista.
+// TestAreas_matrizCanonica: cada rol de sistema tiene exactamente los permisos de su área (más los comunes y su entrada);
+// el Super usuario, todo.
 func TestAreas_matrizCanonica(t *testing.T) {
 	db := setupRBACTestDB(t)
 	if err := SeedRBAC(db); err != nil {
 		t.Fatalf("SeedRBAC: %v", err)
 	}
 	for _, r := range rbac.SystemRoleCodes() {
-		codes := roleCodes(t, db, r)
-		if _, ok := codes[rbac.AccessAccounting]; !ok {
-			t.Errorf("el rol %s debía poder entrar a Contabilidad", r)
+		got := roleCodes(t, db, r)
+		want := rbac.RolePermissionCodes(r)
+		if len(got) != len(want) {
+			t.Errorf("rol %s: %d permisos en la base, %d esperados", r, len(got), len(want))
 		}
-		_, admin := codes[rbac.AccessAdministration]
-		_, vende := codes[rbac.SalesEmit]
-		want := r != rbac.RoleAsistente && r != rbac.RoleAnalista
-		if vende != want {
-			t.Errorf("rol %s: puede vender=%v, esperado %v (Administración se reparte por los permisos de venta)", r, vende, want)
+		for _, c := range want {
+			if _, ok := got[c]; !ok {
+				t.Errorf("rol %s: falta %s", r, c)
+			}
 		}
-		if admin != want {
-			t.Errorf("rol %s: entra a Administración=%v, esperado %v", r, admin, want)
+		var role models.Role
+		db.Where("code = ?", r).First(&role)
+		if role.Area != rbac.RoleArea(r) {
+			t.Errorf("rol %s: área %q, esperada %q", r, role.Area, rbac.RoleArea(r))
 		}
+	}
+	// La entrada a un área se deriva de los roles: no queda ningún permiso de entrada en la base.
+	var legacy int64
+	db.Model(&models.Permission{}).Where("code IN ?", rbac.LegacyAccessCodes()).Count(&legacy)
+	if legacy != 0 {
+		t.Errorf("quedaron %d permisos de entrada a un área en la base", legacy)
 	}
 }
 
-// TestAreas_repartoUnaVez: en una instalación existente (roles ya configurados, sin los permisos de área) Contabilidad
-// se reparte a todos los roles con algún permiso —también a los propios— y Administración a quien administraba
-// usuarios o ya podía vender (Facturación pasó a Administración); si el administrador lo quita después, no vuelve.
-func TestAreas_repartoUnaVez(t *testing.T) {
-	db := setupRBACTestDB(t)
-	if err := SeedRBAC(db); err != nil {
-		t.Fatalf("SeedRBAC 1: %v", err)
+// legacyPerm crea (si falta) uno de los antiguos permisos de entrada a un área, para simular una base de antes del paso 6.
+func legacyPerm(t *testing.T, db *gorm.DB, code string) models.Permission {
+	t.Helper()
+	var p models.Permission
+	if err := db.Where("code = ?", code).First(&p).Error; err == nil {
+		return p
 	}
-	var acc, adm, view models.Permission
-	db.Where("code = ?", rbac.AccessAccounting).First(&acc)
-	db.Where("code = ?", rbac.AccessAdministration).First(&adm)
-	db.Where("code = ?", rbac.CompaniesView).First(&view)
-	db.Where("permission_id IN ?", []uint{acc.ID, adm.ID}).Delete(&models.RolePermission{})
-	db.Where("name IN ?", []string{"rbac_area_accounting_v1", "rbac_area_administration_v1", "rbac_area_administration_facturacion_v1"}).Delete(&models.SchemaMigration{})
-	custom := models.Role{Code: "propio", Name: "Propio", IsSystem: false}
-	db.Create(&custom)
-	db.Create(&models.RolePermission{RoleID: custom.ID, PermissionID: view.ID})
-	vacio := models.Role{Code: "vacio", Name: "Vacío", IsSystem: false}
-	db.Create(&vacio)
-	var vender models.Permission
-	db.Where("code = ?", rbac.SalesEmit).First(&vender)
-	vendedor := models.Role{Code: "vendedor", Name: "Vendedor", IsSystem: false}
-	db.Create(&vendedor)
-	db.Create(&models.RolePermission{RoleID: vendedor.ID, PermissionID: vender.ID})
-
-	if err := SeedRBAC(db); err != nil {
-		t.Fatalf("SeedRBAC 2: %v", err)
+	var m models.Module
+	if err := db.First(&m).Error; err != nil {
+		t.Fatalf("sin módulos: %v", err)
 	}
-	has := func(role, code string) bool { _, ok := roleCodes(t, db, role)[code]; return ok }
-	if !has("propio", rbac.AccessAccounting) || has("propio", rbac.AccessAdministration) {
-		t.Fatal("un rol propio con permisos debía recibir Contabilidad y no Administración")
+	p = models.Permission{ModuleID: m.ID, Code: code, Action: "legacy", Name: code, Area: rbac.AreaEstudio}
+	if err := db.Create(&p).Error; err != nil {
+		t.Fatalf("permiso %s: %v", code, err)
 	}
-	if has("vacio", rbac.AccessAccounting) {
-		t.Fatal("un rol sin permisos no debía recibir nada")
-	}
-	if !has(rbac.RoleAdministrador, rbac.AccessAdministration) || has(rbac.RoleAsistente, rbac.AccessAdministration) {
-		t.Fatal("Administración solo para quien ya administraba usuarios o vendía")
-	}
-	if !has("vendedor", rbac.AccessAdministration) {
-		t.Fatal("un rol propio que ya podía emitir ventas debía recibir Administración para no perder Facturación")
-	}
-
-	var asistente models.Role
-	db.Where("code = ?", rbac.RoleAsistente).First(&asistente)
-	db.Where("role_id = ? AND permission_id = ?", asistente.ID, acc.ID).Delete(&models.RolePermission{})
-	if err := SeedRBAC(db); err != nil {
-		t.Fatalf("SeedRBAC 3: %v", err)
-	}
-	if has(rbac.RoleAsistente, rbac.AccessAccounting) {
-		t.Fatal("el permiso quitado por el administrador se volvió a poner solo")
-	}
+	return p
 }
 
 // TestAreas_estudioEsAreaPropia: «Estudio» (ajustes generales) es un área independiente: solo la tienen el Super usuario
 // y el Administrador por defecto; Supervisor, Contador, Gerencia, Asistente, Analista y Emisor no entran. En una
 // instalación existente la reciben una sola vez quienes ya usaban esos ajustes (también los roles propios).
-func TestAreas_estudioEsAreaPropia(t *testing.T) {
+// TestAreas_permisosGuardanSuArea: la siembra guarda el área de cada permiso (clasificación del paso 1).
+func TestAreas_permisosGuardanSuArea(t *testing.T) {
 	db := setupRBACTestDB(t)
 	if err := SeedRBAC(db); err != nil {
-		t.Fatalf("SeedRBAC 1: %v", err)
+		t.Fatalf("SeedRBAC: %v", err)
 	}
-	want := map[string]bool{rbac.RoleSuperusuario: true, rbac.RoleAdministrador: true}
-	for _, r := range rbac.SystemRoleCodes() {
-		if _, ok := roleCodes(t, db, r)[rbac.AccessStudioArea]; ok != want[r] {
-			t.Errorf("rol %s: entra a Estudio=%v, esperado %v", r, ok, want[r])
+	want := map[string]string{
+		rbac.SupervisorsDeclarationsApprove: rbac.AreaContabilidad,
+		rbac.BooksManage:                    rbac.AreaAdministracion,
+		rbac.UsersView:                      rbac.AreaEstudio,
+	}
+	for code, area := range want {
+		var p models.Permission
+		if err := db.Where("code = ?", code).First(&p).Error; err != nil {
+			t.Fatalf("permiso %s: %v", code, err)
+		}
+		if p.Area != area {
+			t.Errorf("permiso %s: área %q, esperada %q", code, p.Area, area)
 		}
 	}
-
-	// Instalación existente: se quita el permiso y su marca, y un rol propio que administra usuarios debe recibirlo.
-	var est, users models.Permission
-	db.Where("code = ?", rbac.AccessStudioArea).First(&est)
-	db.Where("code = ?", rbac.UsersView).First(&users)
-	db.Where("permission_id = ?", est.ID).Delete(&models.RolePermission{})
-	db.Where("name = ?", "rbac_area_estudio_v1").Delete(&models.SchemaMigration{})
-	jefe := models.Role{Code: "jefe", Name: "Jefe", IsSystem: false}
-	db.Create(&jefe)
-	db.Create(&models.RolePermission{RoleID: jefe.ID, PermissionID: users.ID})
-	otro := models.Role{Code: "otro", Name: "Otro", IsSystem: false}
-	db.Create(&otro)
-	var view models.Permission
-	db.Where("code = ?", rbac.CompaniesView).First(&view)
-	db.Create(&models.RolePermission{RoleID: otro.ID, PermissionID: view.ID})
-	if err := SeedRBAC(db); err != nil {
-		t.Fatalf("SeedRBAC 2: %v", err)
-	}
-	has := func(role string) bool { _, ok := roleCodes(t, db, role)[rbac.AccessStudioArea]; return ok }
-	if !has("jefe") || !has(rbac.RoleAdministrador) {
-		t.Fatal("quien ya administraba usuarios debía recibir el área Estudio")
-	}
-	if has("otro") || has(rbac.RoleAsistente) || has(rbac.RoleSupervisor) {
-		t.Fatal("quien no usaba los ajustes del estudio no debía recibir el área Estudio")
+	var sinArea int64
+	db.Model(&models.Permission{}).Where("area = '' OR area IS NULL").Count(&sinArea)
+	if sinArea != 0 {
+		t.Errorf("%d permisos sin área", sinArea)
 	}
 }
 
-// TestAreas_permisosDeAdministracion: calendario y cumpleaños de Administración son solo del Super usuario y el
-// Administrador (el resto se asigna desde Roles y permisos); registrar el gerente lo hace quien opera los controles
-// (Asistente, Analista, Supervisores), no el Emisor.
+func TestAreas_estudioEsAreaPropia(t *testing.T) {
+	db := setupRBACTestDB(t)
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC: %v", err)
+	}
+	want := map[string]string{rbac.RoleSuperusuario: rbac.AreaTodas, rbac.RoleEstudioAdministrador: rbac.AreaEstudio, rbac.RoleEstudioFacturacion: rbac.AreaEstudio}
+	for _, r := range rbac.SystemRoleCodes() {
+		var role models.Role
+		db.Where("code = ?", r).First(&role)
+		if w, ok := want[r]; ok && role.Area != w {
+			t.Errorf("rol %s: área %q, esperada %q", r, role.Area, w)
+		}
+		if _, ok := want[r]; !ok && role.Area == rbac.AreaEstudio {
+			t.Errorf("rol %s no debía ser del área Estudio", r)
+		}
+	}
+}
+
+// TestAreas_permisosDeAdministracion: calendario y cumpleaños de Administración los tienen el Administrador de Administración y
+// el Super usuario (Gerencia de Administración solo los ve); registrar el gerente lo hace quien opera los controles de
+// Contabilidad (Asistente, Analista, Supervisores), no el Emisor.
 func TestAreas_permisosDeAdministracion(t *testing.T) {
 	db := setupRBACTestDB(t)
 	if err := SeedRBAC(db); err != nil {
@@ -135,8 +117,8 @@ func TestAreas_permisosDeAdministracion(t *testing.T) {
 	}
 	for _, r := range rbac.SystemRoleCodes() {
 		codes := roleCodes(t, db, r)
-		want := r == rbac.RoleSuperusuario || r == rbac.RoleAdministrador
-		for _, c := range []string{rbac.AdminCalendarView, rbac.AdminCalendarManage, rbac.AdminBirthdaysView} {
+		want := r == rbac.RoleSuperusuario || r == rbac.RoleAdminAdministrador
+		for _, c := range []string{rbac.AdminCalendarManage} {
 			if _, ok := codes[c]; ok != want {
 				t.Errorf("rol %s: %s=%v, esperado %v", r, c, ok, want)
 			}
@@ -191,22 +173,234 @@ func TestAreas_repartoAdministracionUnaVez(t *testing.T) {
 	}
 }
 
-// Archivos contables (libros): solo Super usuario y Administrador entregan y gestionan libros; Contabilidad
-// (Supervisor, Gerencia, Contador…) no.
+// Archivos contables (libros): solo los roles de Administración que los gestionan (Super usuario, Administrador de
+// Administración y Encargado de archivos; Gerencia de Administración solo los ve); Contabilidad no entrega libros.
 func TestBooks_soloAdministracion(t *testing.T) {
 	db := setupRBACTestDB(t)
 	if err := SeedRBAC(db); err != nil {
 		t.Fatalf("SeedRBAC: %v", err)
 	}
-	codes := []string{rbac.BooksView, rbac.BooksManage, rbac.BooksLoan, rbac.BooksCatalog}
-	want := map[string]bool{rbac.RoleSuperusuario: true, rbac.RoleAdministrador: true}
+	manage := map[string]bool{rbac.RoleSuperusuario: true, rbac.RoleAdminAdministrador: true, rbac.RoleAdminEncargadoArchivos: true}
 	for _, r := range rbac.SystemRoleCodes() {
 		have := roleCodes(t, db, r)
-		for _, c := range codes {
-			_, ok := have[c]
-			if ok != want[r] {
-				t.Errorf("rol %s, permiso %s: lo tiene=%v, esperado %v", r, c, ok, want[r])
+		for _, c := range []string{rbac.BooksManage, rbac.BooksLoan, rbac.BooksCatalog} {
+			if _, ok := have[c]; ok != manage[r] {
+				t.Errorf("rol %s, permiso %s: lo tiene=%v, esperado %v", r, c, ok, manage[r])
 			}
 		}
+	}
+	if _, ok := roleCodes(t, db, rbac.RoleAdminGerencia)[rbac.BooksView]; !ok {
+		t.Error("Gerencia de Administración debe poder ver los libros")
+	}
+}
+
+// TestAreas_renombradoYPermisosPropiosDeAdministracion simula una base anterior a la separación (códigos sin área y sin
+// los permisos propios de Administración) y comprueba el paso 2: los códigos se renombran SIN perder los vínculos con los
+// roles, y quien podía vender (o administrar productos, anular, ver series) y entraba a Administración recibe la copia
+// propia; quien no entraba a Administración, no.
+func TestAreas_renombradoYPermisosPropiosDeAdministracion(t *testing.T) {
+	db := setupRBACTestDB(t)
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 1: %v", err)
+	}
+	id := func(code string) uint {
+		var p models.Permission
+		if err := db.Where("code = ?", code).First(&p).Error; err != nil {
+			t.Fatalf("permiso %s: %v", code, err)
+		}
+		return p.ID
+	}
+	vender, accAdm := id(rbac.SalesEmit), legacyPerm(t, db, rbac.LegacyAccessAdministration).ID
+	productos := id(rbac.ProductsView)
+
+	// Base «vieja»: códigos anteriores, sin las copias de Administración ni las marcas.
+	for old, nw := range rbac.LegacyCodes() {
+		db.Model(&models.Permission{}).Where("code = ?", nw).Update("code", old)
+	}
+	own := []string{rbac.AdminSalesEmit, rbac.AdminSalesHistory, rbac.AdminSalesHistoryAll, rbac.AdminSalesCatalogPick, rbac.AdminSalesCompaniesPick,
+		rbac.AdminSalesLinePriceEdit, rbac.AdminSalesAnnul, rbac.AdminProductsView, rbac.AdminProductsCreate,
+		rbac.AdminProductsUpdate, rbac.AdminProductsDelete, rbac.AdminProductCategoriesView, rbac.AdminProductCategoriesCreate,
+		rbac.SeriesAdministracionView, rbac.SeriesAdministracionManage}
+	var ownPerms []models.Permission
+	db.Where("code IN ?", own).Find(&ownPerms)
+	for _, p := range ownPerms {
+		db.Where("permission_id = ?", p.ID).Delete(&models.RolePermission{})
+		db.Delete(&models.Permission{}, p.ID)
+	}
+	db.Where("name IN ?", []string{"rbac_codes_area_prefix_v1", "rbac_admin_own_permissions_v1"}).Delete(&models.SchemaMigration{})
+
+	vendedor := models.Role{Code: "vendedor", Name: "Vendedor", IsSystem: false}
+	db.Create(&vendedor)
+	db.Create(&models.RolePermission{RoleID: vendedor.ID, PermissionID: vender})
+	db.Create(&models.RolePermission{RoleID: vendedor.ID, PermissionID: accAdm})
+	soloConta := models.Role{Code: "solo_conta", Name: "Solo Contabilidad", IsSystem: false}
+	db.Create(&soloConta)
+	db.Create(&models.RolePermission{RoleID: soloConta.ID, PermissionID: vender})
+	db.Create(&models.RolePermission{RoleID: soloConta.ID, PermissionID: productos})
+	soloAdm := models.Role{Code: "solo_adm", Name: "Solo Administración", IsSystem: false}
+	db.Create(&soloAdm)
+	db.Create(&models.RolePermission{RoleID: soloAdm.ID, PermissionID: accAdm})
+
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 2: %v", err)
+	}
+
+	// 1) Mismo id de permiso, código nuevo: los roles no perdieron nada.
+	if got := id(rbac.SalesEmit); got != vender {
+		t.Fatalf("el permiso de venta cambió de id (%d → %d): se perdieron vínculos", vender, got)
+	}
+	var old int64
+	db.Model(&models.Permission{}).Where("code IN ?", []string{"sales.emit", "access.administration", "fiscal.series_view"}).Count(&old)
+	if old != 0 {
+		t.Fatalf("quedaron %d permisos con código antiguo", old)
+	}
+	has := func(role, code string) bool { _, ok := roleCodes(t, db, role)[code]; return ok }
+	if !has("vendedor", rbac.SalesEmit) || !has("solo_conta", rbac.SalesEmit) || !has("solo_conta", rbac.ProductsView) {
+		t.Fatal("los roles perdieron sus permisos al renombrar")
+	}
+	// 2) Copias propias de Administración solo para quien ya tenía el original Y entraba a Administración.
+	if !has("vendedor", rbac.AdminSalesEmit) {
+		t.Fatal("el vendedor que entraba a Administración debía recibir su copia propia de venta")
+	}
+	if has("solo_conta", rbac.AdminSalesEmit) || has("solo_conta", rbac.AdminProductsView) {
+		t.Fatal("quien no entraba a Administración no debía recibir permisos propios de Administración")
+	}
+	if has("solo_adm", rbac.AdminSalesEmit) {
+		t.Fatal("quien no tenía el permiso original no debía recibir la copia")
+	}
+	// 3) Una sola vez: si el administrador quita la copia, no vuelve.
+	var cp models.Permission
+	db.Where("code = ?", rbac.AdminSalesEmit).First(&cp)
+	db.Where("role_id = ? AND permission_id = ?", vendedor.ID, cp.ID).Delete(&models.RolePermission{})
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 3: %v", err)
+	}
+	if has("vendedor", rbac.AdminSalesEmit) {
+		t.Fatal("la copia quitada por el administrador se volvió a poner sola")
+	}
+}
+
+// TestRolesByArea_separaLosRolesQueMezclabanAreas: un rol que mezclaba permisos de varias áreas queda en su área y lo que
+// usaba de las otras pasa a un rol de esa área, asignado a los mismos usuarios (nadie pierde acceso); lo que llevaba de un
+// área a la que no entraba se quita; el Administrador usa los roles de sistema de cada área; una sola vez.
+func TestRolesByArea_separaLosRolesQueMezclabanAreas(t *testing.T) {
+	db := setupRBACTestDB(t)
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 1: %v", err)
+	}
+	perm := func(code string) models.Permission {
+		if rbac.IsLegacyAccessCode(code) {
+			return legacyPerm(t, db, code)
+		}
+		var p models.Permission
+		if err := db.Where("code = ?", code).First(&p).Error; err != nil {
+			t.Fatalf("permiso %s: %v", code, err)
+		}
+		return p
+	}
+	give := func(roleID uint, codes ...string) {
+		for _, c := range codes {
+			db.Create(&models.RolePermission{RoleID: roleID, PermissionID: perm(c).ID})
+		}
+	}
+	role := func(code string) models.Role {
+		var r models.Role
+		if err := db.Where("code = ?", code).First(&r).Error; err != nil {
+			t.Fatalf("rol %s: %v", code, err)
+		}
+		return r
+	}
+	newUser := func(name string, roleIDs ...uint) uint {
+		u := models.User{Name: name, Username: name, Active: true}
+		db.Create(&u)
+		for _, id := range roleIDs {
+			db.Create(&models.UserRole{UserID: u.ID, RoleID: id})
+		}
+		return u.ID
+	}
+	userRoles := func(uid uint) map[string]bool {
+		var codes []string
+		db.Table("roles r").Joins("JOIN user_roles ur ON ur.role_id = r.id").Where("ur.user_id = ?", uid).Pluck("r.code", &codes)
+		out := map[string]bool{}
+		for _, c := range codes {
+			out[c] = true
+		}
+		return out
+	}
+
+	// Estado «anterior»: roles mezclados y sin la marca de la migración.
+	adm := role(rbac.RoleAdministrador)
+	give(adm.ID, rbac.AdminSalesEmit, rbac.BooksManage, rbac.UsersView, rbac.LegacyAccessAdministration, rbac.LegacyAccessStudioArea)
+	emisor := role(rbac.RoleEmisorComprobantes)
+	give(emisor.ID, rbac.SalesEmit)
+	mixto := models.Role{Code: "mixto", Name: "Mixto", Area: rbac.AreaContabilidad}
+	db.Create(&mixto)
+	give(mixto.ID, rbac.CompaniesView, rbac.LegacyAccessAccounting, rbac.LegacyAccessAdministration, rbac.AdminSalesEmit, rbac.AdminProductsView, rbac.UsersView)
+	soloAdm := models.Role{Code: "solo_adm", Name: "Solo Administración", Area: rbac.AreaContabilidad}
+	db.Create(&soloAdm)
+	give(soloAdm.ID, rbac.AdminSalesEmit, rbac.LegacyAccessAdministration)
+	uAdm := newUser("ana", adm.ID)
+	uMixto := newUser("beto", mixto.ID)
+	uEmisor := newUser("carla", emisor.ID)
+	uSolo := newUser("dino", soloAdm.ID)
+	db.Where("name = ?", "rbac_roles_by_area_v1").Delete(&models.SchemaMigration{})
+
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 2: %v", err)
+	}
+	has := func(roleCode, code string) bool { _, ok := roleCodes(t, db, roleCode)[code]; return ok }
+	area := func(code string) string { return role(code).Area }
+
+	// Cada rol queda en su área y solo con permisos de su área.
+	if area("mixto") != rbac.AreaContabilidad || !has("mixto", rbac.CompaniesView) {
+		t.Error("el rol mixto debía quedar en Contabilidad con lo suyo")
+	}
+	if has("mixto", rbac.AdminSalesEmit) || has("mixto", rbac.UsersView) {
+		t.Error("el rol mixto no debía conservar permisos de otras áreas")
+	}
+	if area("solo_adm") != rbac.AreaAdministracion || !has("solo_adm", rbac.AdminSalesEmit) {
+		t.Error("un rol que solo entraba a Administración debía quedar en Administración")
+	}
+	if has(rbac.RoleEmisorComprobantes, rbac.SalesEmit) || !has(rbac.RoleEmisorComprobantes, rbac.AdminSalesEmit) {
+		t.Error("el Emisor es de Administración: no conserva el punto de venta de Contabilidad")
+	}
+	if has(rbac.RoleAdministrador, rbac.BooksManage) || has(rbac.RoleAdministrador, rbac.UsersView) {
+		t.Error("el Administrador (Contabilidad) no debía conservar permisos de otras áreas")
+	}
+
+	// Lo que usaba pasa a un rol de su área, para los mismos usuarios.
+	rolesBeto := userRoles(uMixto)
+	var split models.Role
+	for code := range rolesBeto {
+		if code != "mixto" {
+			split = role(code)
+		}
+	}
+	if split.ID == 0 || split.Area != rbac.AreaAdministracion || split.IsSystem {
+		t.Fatalf("beto debía recibir un rol propio de Administración, tiene %v", rolesBeto)
+	}
+	if !has(split.Code, rbac.AdminSalesEmit) || !has(split.Code, rbac.AdminProductsView) || has(split.Code, rbac.UsersView) {
+		t.Error("el rol nuevo debía llevar lo que mixto usaba en Administración (y no lo de Estudio, al que no entraba)")
+	}
+	if r := userRoles(uAdm); !r[rbac.RoleAdministrador] || !r[rbac.RoleAdminAdministrador] || !r[rbac.RoleEstudioAdministrador] || len(r) != 3 {
+		t.Errorf("el Administrador debía quedar con los roles de sistema de las tres áreas, tiene %v", r)
+	}
+	if r := userRoles(uEmisor); len(r) != 1 || !r[rbac.RoleEmisorComprobantes] {
+		t.Errorf("el Emisor conserva solo su rol, tiene %v", r)
+	}
+	if r := userRoles(uSolo); len(r) != 1 {
+		t.Errorf("un rol de una sola área no genera roles nuevos, tiene %v", r)
+	}
+
+	// Una sola vez: no se duplican roles al volver a sembrar.
+	var before int64
+	db.Model(&models.Role{}).Count(&before)
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 3: %v", err)
+	}
+	var after int64
+	db.Model(&models.Role{}).Count(&after)
+	if before != after {
+		t.Errorf("volver a sembrar creó roles: %d → %d", before, after)
 	}
 }

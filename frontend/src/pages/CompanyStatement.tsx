@@ -746,9 +746,7 @@ const CompanyStatement = () => {
           ? companiesService.getStatement(companyId, { dateFrom, dateTo })
           : companiesService.getStatement(companyId, { period });
       const [firm, fresh] = await Promise.all([
-        (async () =>
-          (await configService.getFirmConfig().catch(() => null)) ??
-          (await configService.getFirmBranding().catch(() => null)))(),
+        configService.getFirmBranding().catch(() => null),
         statementPromise,
       ]);
       if (!fresh.ledger) {

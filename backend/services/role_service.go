@@ -2,9 +2,11 @@ package services
 
 import (
 	"errors"
+	"fmt"
 
 	"miappfiber/database"
 	"miappfiber/models"
+	"miappfiber/rbac"
 
 	"gorm.io/gorm"
 )
@@ -50,6 +52,14 @@ func (s *RoleService) ReplaceRolePermissions(roleID uint, permissionIDs []uint) 
 			return errors.New("algunos permisos no existen")
 		}
 	}
+	// Un rol de un área solo lleva permisos de esa área (más los comunes).
+	if rbac.IsArea(role.Area) {
+		for _, p := range perms {
+			if !rbac.CanRoleHold(role.Area, p.Code) {
+				return fmt.Errorf("el permiso «%s» pertenece a otra área: el rol «%s» es de %s", p.Name, role.Name, roleAreaLabel(role.Area))
+			}
+		}
+	}
 	if err := database.DB.Model(&role).Association("Permissions").Replace(perms); err != nil {
 		return err
 	}
@@ -65,13 +75,42 @@ func (s *RoleService) invalidateUsersWithRole(roleID uint) {
 	}
 }
 
-// CatalogModules permisos agrupados por módulo (y subgrupo) para la UI matriz.
-func (s *RoleService) CatalogModules() ([]models.Module, error) {
+// roleAreaLabel nombre de un área para mensajes.
+func roleAreaLabel(area string) string {
+	switch area {
+	case rbac.AreaContabilidad:
+		return "Contabilidad"
+	case rbac.AreaAdministracion:
+		return "Administración"
+	case rbac.AreaEstudio:
+		return "Estudio"
+	}
+	return "todas las áreas"
+}
+
+// CatalogModules permisos agrupados por módulo (y subgrupo) para la UI matriz. Con `area` solo los que puede llevar un
+// rol de esa área.
+func (s *RoleService) CatalogModules(area string) ([]models.Module, error) {
 	var mods []models.Module
 	if err := database.DB.Where("active = ?", true).Order("sort_order ASC, id ASC").Preload("Permissions", func(db *gorm.DB) *gorm.DB {
 		return db.Order("permissions.sort_order ASC, permissions.id ASC")
 	}).Find(&mods).Error; err != nil {
 		return nil, err
 	}
-	return mods, nil
+	out := make([]models.Module, 0, len(mods))
+	for _, m := range mods {
+		kept := make([]models.Permission, 0, len(m.Permissions))
+		for _, p := range m.Permissions {
+			if rbac.IsArea(area) && !rbac.CanRoleHold(area, p.Code) {
+				continue
+			}
+			kept = append(kept, p)
+		}
+		if len(kept) == 0 {
+			continue
+		}
+		m.Permissions = kept
+		out = append(out, m)
+	}
+	return out, nil
 }

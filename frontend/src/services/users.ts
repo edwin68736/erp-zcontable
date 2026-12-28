@@ -6,7 +6,8 @@ export interface UserUpsertInput {
   name: string;
   email?: string;
   password?: string;
-  role_id: number;
+  /** Roles del usuario: a lo sumo uno por área (Contabilidad, Administración, Estudio). */
+  role_ids: number[];
   active?: boolean;
   dni?: string;
   phone?: string;
@@ -18,6 +19,12 @@ export type UserCreateResponse = User & { generated_password?: string };
 export const usersService = {
   async list(): Promise<User[]> {
     const res = await client.get<{ data: User[] }>('/users');
+    return res.data?.data ?? [];
+  },
+
+  /** Directorio mínimo para elegir personas (sin datos personales); no exige entrar a Usuarios. */
+  async directory(): Promise<User[]> {
+    const res = await client.get<{ data: User[] }>('/users/directory');
     return res.data?.data ?? [];
   },
 

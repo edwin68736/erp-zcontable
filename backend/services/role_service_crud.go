@@ -7,6 +7,7 @@ import (
 
 	"miappfiber/database"
 	"miappfiber/models"
+	"miappfiber/rbac"
 
 	"gorm.io/gorm"
 )
@@ -26,10 +27,12 @@ func (s *RoleService) attachRoleListCounts(roles []models.Role) error {
 		C      int64 `gorm:"column:c"`
 	}
 	var uc []cnt
+	// Solo cuentan los usuarios vigentes: al eliminar un usuario sus filas de user_roles quedan, pero ya no usa el rol.
 	if err := database.DB.Model(&models.UserRole{}).
-		Select("role_id, COUNT(*) AS c").
-		Where("role_id IN ?", ids).
-		Group("role_id").
+		Select("user_roles.role_id, COUNT(*) AS c").
+		Joins("JOIN users ON users.id = user_roles.user_id AND users.deleted_at IS NULL").
+		Where("user_roles.role_id IN ?", ids).
+		Group("user_roles.role_id").
 		Scan(&uc).Error; err != nil {
 		return err
 	}
@@ -57,7 +60,10 @@ func (s *RoleService) attachRoleListCounts(roles []models.Role) error {
 }
 
 // CreateRole crea un rol personalizado. El código es identificador interno (se genera del nombre si viene vacío).
-func (s *RoleService) CreateRole(code, name, description string) (*models.Role, error) {
+func (s *RoleService) CreateRole(code, name, description, area string) (*models.Role, error) {
+	if !rbac.IsArea(area) {
+		return nil, errors.New("elija el área del rol (Contabilidad, Administración o Estudio)")
+	}
 	name = strings.TrimSpace(name)
 	description = strings.TrimSpace(description)
 	if name == "" {
@@ -86,8 +92,12 @@ func (s *RoleService) CreateRole(code, name, description string) (*models.Role, 
 		Name:        name,
 		Description: description,
 		IsSystem:    false,
+		Area:        area,
 	}
-	if err := database.DB.Create(r).Error; err != nil {
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		return tx.Create(r).Error
+	})
+	if err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -125,7 +135,9 @@ func (s *RoleService) DeleteRole(id uint) error {
 		return errors.New("no se puede eliminar el rol predeterminado; asigne otro rol como predeterminado primero")
 	}
 	var n int64
-	if err := database.DB.Model(&models.UserRole{}).Where("role_id = ?", id).Count(&n).Error; err != nil {
+	if err := database.DB.Model(&models.UserRole{}).
+		Joins("JOIN users ON users.id = user_roles.user_id AND users.deleted_at IS NULL").
+		Where("user_roles.role_id = ?", id).Count(&n).Error; err != nil {
 		return err
 	}
 	if n > 0 {
@@ -133,6 +145,10 @@ func (s *RoleService) DeleteRole(id uint) error {
 	}
 	return database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("role_id = ?", id).Delete(&models.RolePermission{}).Error; err != nil {
+			return err
+		}
+		// Filas de usuarios ya eliminados: no impiden borrar el rol, pero no pueden quedar apuntando a él.
+		if err := tx.Where("role_id = ?", id).Delete(&models.UserRole{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&models.Role{}, id).Error

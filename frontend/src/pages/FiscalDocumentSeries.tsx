@@ -5,7 +5,7 @@ import {
   type FiscalSeriesItem,
 } from '../services/fiscalDocumentSeries';
 import { auth } from '../services/auth';
-import { P } from '../rbac/codes';
+import { permAreaOf, seriesPerms } from '../rbac/areaPermissions';
 import PageHeading from '../components/ui/PageHeading';
 import Button from '../components/ui/Button';
 import { notify } from '../utils/notify';
@@ -36,8 +36,11 @@ const AREA_LABELS: Record<string, string> = {
 };
 
 const FiscalDocumentSeries = () => {
-  const canView = auth.hasPermission(P.fiscalSeriesView);
-  const canManage = auth.hasPermission(P.fiscalSeriesManage);
+  // Cada área tiene sus propios permisos de series: se ve y se gestiona solo lo de las áreas permitidas.
+  const canManageArea = (a?: string) => auth.hasPermission(seriesPerms(permAreaOf(a)).manage);
+  const manageableAreas = (['contabilidad', 'administracion'] as const).filter((a) => canManageArea(a));
+  const canView = auth.hasAnyPermission(seriesPerms('contabilidad').view, seriesPerms('administracion').view);
+  const canManage = manageableAreas.length > 0;
   const [list, setList] = useState<FiscalSeriesItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
@@ -77,7 +80,7 @@ const FiscalDocumentSeries = () => {
 
   const openCreate = () => {
     setEditing(null);
-    setForm(emptyForm());
+    setForm({ ...emptyForm(), area: manageableAreas[0] ?? 'contabilidad' });
     setModalOpen(true);
     setError('');
   };
@@ -112,7 +115,7 @@ const FiscalDocumentSeries = () => {
   }, [list, form.series, form.sunat_code, editing]);
 
   const submit = async () => {
-    if (!canManage) return;
+    if (!canManageArea(form.area) || (editing && !canManageArea(editing.area))) return;
     if (duplicateInForm) {
       setError(`Ya existe la serie ${form.series.trim().toUpperCase()} para este tipo de comprobante.`);
       return;
@@ -141,7 +144,7 @@ const FiscalDocumentSeries = () => {
   };
 
   const toggleActive = async (row: FiscalSeriesItem) => {
-    if (!canManage) return;
+    if (!canManageArea(row.area)) return;
     try {
       await fiscalDocumentSeriesService.update(row.id, { active: !row.active });
       clearTukifacSeriesSessionCache();
@@ -233,7 +236,7 @@ const FiscalDocumentSeries = () => {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right space-x-2">
-                    {canManage ? (
+                    {canManageArea(r.area) ? (
                       <>
                         <button type="button" className="text-primary-700 text-xs font-medium" onClick={() => openEdit(r)}>
                           Editar
@@ -294,8 +297,11 @@ const FiscalDocumentSeries = () => {
                   value={form.area ?? 'contabilidad'}
                   onChange={(e) => setForm((f) => ({ ...f, area: e.target.value as 'contabilidad' | 'administracion' }))}
                 >
-                  <option value="contabilidad">Contabilidad</option>
-                  <option value="administracion">Administración</option>
+                  {manageableAreas.map((a) => (
+                    <option key={a} value={a}>
+                      {AREA_LABELS[a]}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label className="block text-sm">

@@ -16,6 +16,11 @@ import (
 // módulos, permisos, roles de sistema y la matriz rol↔permiso reconciliada
 // (agrega faltantes y quita sobrantes en roles de sistema). Idempotente.
 func SeedRBAC(db *gorm.DB) error {
+	// Primero se renombran los códigos antiguos (sin área): si no, la siembra crearía los nuevos y borraría los viejos con
+	// sus vínculos a los roles.
+	if err := renamePermissionCodesToAreas(db); err != nil {
+		return err
+	}
 	if err := seedRBACModules(db); err != nil {
 		return err
 	}
@@ -28,8 +33,11 @@ func SeedRBAC(db *gorm.DB) error {
 	if err := reconcileSystemRolePermissions(db); err != nil {
 		return err
 	}
-	if err := backfillRolePermission(db, rbac.RoleAsistente, rbac.SettingsFirmBrandingView); err != nil {
-		return err
+	// El membrete (nombre y logo del estudio) lo necesita todo rol que imprime PDF.
+	for _, rc := range []string{rbac.RoleAsistente, rbac.RoleAnalista, rbac.RoleAdminEncargadoArchivos, rbac.RoleAdminGerencia} {
+		if err := backfillRolePermission(db, rc, rbac.SettingsFirmBrandingView); err != nil {
+			return err
+		}
 	}
 	// Ver usuario/clave SOL: Administrador y Supervisor (Super usuario ya tiene todo). Los roles ya
 	// configurados no reciben permisos nuevos solos (ver reconcileSystemRolePermissions).
@@ -66,6 +74,9 @@ func SeedRBAC(db *gorm.DB) error {
 	if err := backfillAreaEstudio(db); err != nil {
 		return err
 	}
+	if err := backfillAdministrationOwnPermissions(db); err != nil {
+		return err
+	}
 	if err := backfillBooks(db); err != nil {
 		return err
 	}
@@ -73,6 +84,14 @@ func SeedRBAC(db *gorm.DB) error {
 		return err
 	}
 	if err := backfillCompaniesManagerUpdate(db); err != nil {
+		return err
+	}
+	// Al final: usa lo que dejaron los respaldos de una sola vez de arriba (qué rol entraba a qué área).
+	if err := migrateRolesByArea(db); err != nil {
+		return err
+	}
+	// Ya con los roles repartidos por área, los antiguos permisos de entrada a un área sobran: la entrada se deriva de los roles.
+	if err := retireAreaAccessPermissions(db); err != nil {
 		return err
 	}
 	if err := ensureDefaultRole(db); err != nil {
@@ -151,21 +170,23 @@ func seedRBACPermissions(db *gorm.DB) error {
 	}
 
 	for i, d := range defs {
-		parts := strings.SplitN(d.Code, ".", 2)
-		if len(parts) != 2 {
+		// Código «área.módulo.acción» (o «área.acción»): la acción es el último tramo.
+		parts := strings.Split(d.Code, ".")
+		if len(parts) < 2 {
 			return fmt.Errorf("código de permiso inválido: %s", d.Code)
 		}
 		p := models.Permission{
 			ModuleID:  moduleIDs[d.Module],
 			Code:      d.Code,
-			Action:    parts[1],
+			Action:    parts[len(parts)-1],
 			Name:      d.Name,
 			Group:     d.Group,
+			Area:      d.Area(),
 			SortOrder: i, // el orden del registro define el orden en la matriz
 		}
 		if err := db.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "code"}},
-			DoUpdates: clause.AssignmentColumns([]string{"module_id", "action", "name", "perm_group", "sort_order", "updated_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"module_id", "action", "name", "perm_group", "area", "sort_order", "updated_at"}),
 		}).Create(&p).Error; err != nil {
 			return fmt.Errorf("permiso %s: %w", d.Code, err)
 		}
@@ -184,6 +205,8 @@ func cleanupOrphanPermissions(db *gorm.DB, defs []rbac.PermDef) error {
 	for _, d := range defs {
 		valid = append(valid, d.Code)
 	}
+	// Los antiguos permisos de entrada a un área se conservan hasta terminar las migraciones (retireAreaAccessPermissions).
+	valid = append(valid, rbac.LegacyAccessCodes()...)
 	var orphans []models.Permission
 	if err := db.Where("code NOT IN ?", valid).Find(&orphans).Error; err != nil {
 		return err
@@ -211,12 +234,20 @@ func seedRBACSystemRoles(db *gorm.DB) error {
 		{Code: rbac.RoleAnalista, Name: "Analista", Description: "Analista contable (avance y liquidaciones)", IsSystem: true},
 		{Code: rbac.RoleGerencia, Name: "Gerencia", Description: "Gerencia — supervisión y cierre (mismo alcance que supervisor)", IsSystem: true},
 		{Code: rbac.RoleEmisorComprobantes, Name: "Emisor de Comprobantes", Description: "Emisión rápida de comprobantes (POS)", IsSystem: true},
+		// Administración.
+		{Code: rbac.RoleAdminEncargadoArchivos, Name: "Encargado de archivos", Description: "Administración — libros y archivos contables de los clientes", IsSystem: true},
+		{Code: rbac.RoleAdminAdministrador, Name: "Administrador de Administración", Description: "Administración — todos los permisos del área", IsSystem: true},
+		{Code: rbac.RoleAdminGerencia, Name: "Gerencia de Administración", Description: "Administración — ver ventas, catálogos y calendario sin modificarlos", IsSystem: true},
+		// Estudio.
+		{Code: rbac.RoleEstudioAdministrador, Name: "Administrador del estudio", Description: "Estudio — usuarios, roles, seguridad y configuración general", IsSystem: true},
+		{Code: rbac.RoleEstudioFacturacion, Name: "Facturación", Description: "Estudio — series y facturación electrónica de cada área", IsSystem: true},
 	}
 	for i := range system {
 		r := system[i]
+		r.Area = rbac.RoleArea(r.Code)
 		if err := db.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "code"}},
-			DoUpdates: clause.AssignmentColumns([]string{"name", "description", "is_system", "updated_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"name", "description", "is_system", "area", "updated_at"}),
 		}).Create(&r).Error; err != nil {
 			return fmt.Errorf("rol %s: %w", r.Code, err)
 		}
@@ -495,7 +526,7 @@ func backfillSecurityDevicesManage(db *gorm.DB) error {
 func backfillAreaAccounting(db *gorm.DB) error {
 	return applyMigrationOnce(db, "rbac_area_accounting_v1", func(tx *gorm.DB) error {
 		var perm models.Permission
-		if err := tx.Where("code = ?", rbac.AccessAccounting).First(&perm).Error; err != nil {
+		if err := tx.Where("code = ?", rbac.LegacyAccessAccounting).First(&perm).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
@@ -508,7 +539,7 @@ func backfillAreaAccounting(db *gorm.DB) error {
 		for _, id := range roleIDs {
 			link := models.RolePermission{RoleID: id, PermissionID: perm.ID}
 			if err := tx.Where(link).FirstOrCreate(&link).Error; err != nil {
-				return fmt.Errorf("permiso %s → rol %d: %w", rbac.AccessAccounting, id, err)
+				return fmt.Errorf("permiso %s → rol %d: %w", rbac.LegacyAccessAccounting, id, err)
 			}
 		}
 		return nil
@@ -518,7 +549,7 @@ func backfillAreaAccounting(db *gorm.DB) error {
 // backfillAreaAdministration «Entrar al área Administración»: por ahora solo la reciben los roles que ya administraban
 // usuarios (Administrador y Super usuario por defecto). El resto de los roles se asigna desde Roles y permisos.
 func backfillAreaAdministration(db *gorm.DB) error {
-	return backfillPermissionOnce(db, "rbac_area_administration_v1", rbac.AccessAdministration,
+	return backfillPermissionOnce(db, "rbac_area_administration_v1", rbac.LegacyAccessAdministration,
 		[]string{rbac.UsersView}, []string{rbac.RoleAdministrador})
 }
 
@@ -526,7 +557,7 @@ func backfillAreaAdministration(db *gorm.DB) error {
 // a Administración. Una sola vez, quien ya podía emitir o ver ventas recibe también «Entrar al área Administración»
 // para no perder el acceso a su pantalla (roles de sistema y propios).
 func backfillAreaAdministrationFacturacion(db *gorm.DB) error {
-	return backfillPermissionOnce(db, "rbac_area_administration_facturacion_v1", rbac.AccessAdministration,
+	return backfillPermissionOnce(db, "rbac_area_administration_facturacion_v1", rbac.LegacyAccessAdministration,
 		[]string{rbac.SalesEmit, rbac.SalesHistory}, nil)
 }
 
@@ -535,7 +566,7 @@ func backfillAreaAdministrationFacturacion(db *gorm.DB) error {
 // todo rol (de sistema o propio) que ya usaba alguno de esos ajustes, para que nadie pierda su acceso; el Super usuario
 // ya lo tiene todo. El resto de los roles se asigna desde Roles y permisos.
 func backfillAreaEstudio(db *gorm.DB) error {
-	return backfillPermissionOnce(db, "rbac_area_estudio_v1", rbac.AccessStudioArea,
+	return backfillPermissionOnce(db, "rbac_area_estudio_v1", rbac.LegacyAccessStudioArea,
 		[]string{rbac.UsersView, rbac.RBACRolesView, rbac.SettingsFirmView, rbac.SettingsFirmUpdate, rbac.SecurityEventsView, rbac.SecurityDevicesManage},
 		[]string{rbac.RoleAdministrador})
 }
@@ -544,7 +575,7 @@ func backfillAreaEstudio(db *gorm.DB) error {
 // Administrador (el Super usuario ya tiene todo). El resto de los roles se asigna desde Roles y permisos.
 func backfillAdminCalendarBirthdays(db *gorm.DB) error {
 	for _, code := range []string{rbac.AdminCalendarView, rbac.AdminCalendarManage, rbac.AdminBirthdaysView} {
-		if err := backfillPermissionOnce(db, "rbac_admin_area_"+code+"_v1", code, nil, []string{rbac.RoleAdministrador}); err != nil {
+		if err := backfillPermissionOnce(db, "rbac_admin_area_"+legacyName(code)+"_v1", code, nil, []string{rbac.RoleAdministrador}); err != nil {
 			return err
 		}
 	}
@@ -561,9 +592,139 @@ func backfillCompaniesManagerUpdate(db *gorm.DB) error {
 // backfillBooks Archivos contables (libros): una sola vez, solo para el Administrador (el Super usuario ya tiene todo).
 func backfillBooks(db *gorm.DB) error {
 	for _, code := range []string{rbac.BooksView, rbac.BooksManage, rbac.BooksLoan, rbac.BooksCatalog} {
-		if err := backfillPermissionOnce(db, "rbac_books_"+code+"_v1", code, nil, []string{rbac.RoleAdministrador}); err != nil {
+		if err := backfillPermissionOnce(db, "rbac_books_"+legacyName(code)+"_v1", code, nil, []string{rbac.RoleAdministrador}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// legacyName nombre histórico de un permiso (el que tenía antes de llevar el área). Las marcas de migración ya aplicadas
+// usan ese nombre; conservarlo evita que una migración de una sola vez se repita tras el renombrado.
+func legacyName(code string) string {
+	if old := rbac.LegacyCodeOf(code); old != "" {
+		return old
+	}
+	return code
+}
+
+// renamePermissionCodesToAreas paso 2 de la separación por áreas: los códigos de permiso pasan a llevar el área como prefijo
+// (p. ej. sales.emit → contabilidad.sales.emit). Una sola vez. Los roles enlazan por id de permiso, así que los roles
+// conservan exactamente lo que tenían; solo cambia el texto del código.
+func renamePermissionCodesToAreas(db *gorm.DB) error {
+	return applyMigrationOnce(db, "rbac_codes_area_prefix_v1", func(tx *gorm.DB) error {
+		for old, nw := range rbac.LegacyCodes() {
+			var n int64
+			if err := tx.Model(&models.Permission{}).Where("code = ?", old).Count(&n).Error; err != nil {
+				return err
+			}
+			if n == 0 {
+				continue
+			}
+			// Si el código nuevo ya existe (siembra previa), se deja y se une el viejo al nuevo.
+			var existing models.Permission
+			if err := tx.Where("code = ?", nw).First(&existing).Error; err == nil {
+				var oldPerm models.Permission
+				if err := tx.Where("code = ?", old).First(&oldPerm).Error; err != nil {
+					return err
+				}
+				var links []models.RolePermission
+				if err := tx.Where("permission_id = ?", oldPerm.ID).Find(&links).Error; err != nil {
+					return err
+				}
+				for _, l := range links {
+					nl := models.RolePermission{RoleID: l.RoleID, PermissionID: existing.ID}
+					if err := tx.Where(nl).FirstOrCreate(&nl).Error; err != nil {
+						return err
+					}
+				}
+				if err := tx.Where("permission_id = ?", oldPerm.ID).Delete(&models.RolePermission{}).Error; err != nil {
+					return err
+				}
+				if err := tx.Delete(&models.Permission{}, oldPerm.ID).Error; err != nil {
+					return err
+				}
+				continue
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			if err := tx.Model(&models.Permission{}).Where("code = ?", old).Update("code", nw).Error; err != nil {
+				return fmt.Errorf("renombrar permiso %s → %s: %w", old, nw, err)
+			}
+		}
+		return nil
+	})
+}
+
+// adminOwnPermissionPairs permiso de Contabilidad → su copia propia en Administración. Hasta hoy las dos áreas usaban los
+// mismos permisos (ventas, productos, anulación, series): al separarlos, quien ya tenía el original Y podía entrar a
+// Administración recibe la copia para no perder nada. Después cada área se administra por separado.
+var adminOwnPermissionPairs = [][2]string{
+	{rbac.SalesEmit, rbac.AdminSalesEmit},
+	{rbac.SalesHistory, rbac.AdminSalesHistory},
+	{rbac.FiscalReceiptsList, rbac.AdminSalesHistoryAll},
+	{rbac.SalesCatalogPick, rbac.AdminSalesCatalogPick},
+	{rbac.SalesCompaniesPick, rbac.AdminSalesCompaniesPick},
+	{rbac.SalesLinePriceEdit, rbac.AdminSalesLinePriceEdit},
+	{rbac.FiscalReceiptsCreditNote, rbac.AdminSalesAnnul},
+	{rbac.ProductsView, rbac.AdminProductsView},
+	{rbac.ProductsCreate, rbac.AdminProductsCreate},
+	{rbac.ProductsUpdate, rbac.AdminProductsUpdate},
+	{rbac.ProductsDelete, rbac.AdminProductsDelete},
+	{rbac.ProductCategoriesView, rbac.AdminProductCategoriesView},
+	{rbac.ProductCategoriesCreate, rbac.AdminProductCategoriesCreate},
+	{rbac.FiscalSeriesView, rbac.SeriesAdministracionView},
+	{rbac.FiscalSeriesManage, rbac.SeriesAdministracionManage},
+}
+
+// backfillAdministrationOwnPermissions reparte, una sola vez, los permisos propios de Administración (copias de los de
+// Contabilidad) a los roles que ya tenían el original y entraban a Administración (roles de sistema y propios).
+func backfillAdministrationOwnPermissions(db *gorm.DB) error {
+	return applyMigrationOnce(db, "rbac_admin_own_permissions_v1", func(tx *gorm.DB) error {
+		roleHas := func(code string) (map[uint]bool, error) {
+			out := map[uint]bool{}
+			var p models.Permission
+			if err := tx.Where("code = ?", code).First(&p).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return out, nil
+				}
+				return nil, err
+			}
+			var links []models.RolePermission
+			if err := tx.Where("permission_id = ?", p.ID).Find(&links).Error; err != nil {
+				return nil, err
+			}
+			for _, l := range links {
+				out[l.RoleID] = true
+			}
+			return out, nil
+		}
+		inAdmin, err := roleHas(rbac.LegacyAccessAdministration)
+		if err != nil {
+			return err
+		}
+		for _, pair := range adminOwnPermissionPairs {
+			orig, err := roleHas(pair[0])
+			if err != nil {
+				return err
+			}
+			var copyPerm models.Permission
+			if err := tx.Where("code = ?", pair[1]).First(&copyPerm).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					continue
+				}
+				return err
+			}
+			for roleID := range orig {
+				if !inAdmin[roleID] {
+					continue
+				}
+				link := models.RolePermission{RoleID: roleID, PermissionID: copyPerm.ID}
+				if err := tx.Where(link).FirstOrCreate(&link).Error; err != nil {
+					return fmt.Errorf("permiso %s → rol %d: %w", pair[1], roleID, err)
+				}
+			}
+		}
+		return nil
+	})
 }

@@ -180,6 +180,18 @@ describe('áreas del ERP', () => {
     expect(permissionsLoaded()).toBe(false);
   });
 
+  it('los permisos de Ventas de Contabilidad no abren el módulo Ventas de Administración (ni al revés)', () => {
+    const admin = AREAS.find((a) => a.id === 'administracion')!;
+    const accounting = AREAS.find((a) => a.id === 'contabilidad')!;
+    const labels = (ids: typeof admin.moduleIds) => getVisibleOperationalModules(ids).map((m) => m.label);
+    stubBrowser([P.accessAccounting, P.accessAdministration, P.salesEmit, P.salesHistory]);
+    expect(labels(admin.moduleIds)).not.toContain('Ventas');
+    expect(labels(accounting.moduleIds)).toContain('Ventas');
+    stubBrowser([P.accessAccounting, P.accessAdministration, P.adminSalesEmit, P.adminSalesHistory]);
+    expect(labels(admin.moduleIds)).toContain('Ventas');
+    expect(labels(accounting.moduleIds)).not.toContain('Ventas');
+  });
+
   it('el menú de Administración trae sus cinco módulos en este orden, sin los de Contabilidad', () => {
     stubBrowser([
       P.accessAccounting,
@@ -188,6 +200,8 @@ describe('áreas del ERP', () => {
       P.usersView,
       P.salesEmit,
       P.salesHistory,
+      P.adminSalesEmit,
+      P.adminSalesHistory,
       P.adminCalendarView,
       P.adminBirthdaysView,
       P.booksView,

@@ -18,6 +18,8 @@ export type SidebarLinkItem = {
   exact?: boolean;
   /** Permiso module.action requerido para mostrar el enlace (auth.hasPermission). */
   permission?: string;
+  /** Alternativa a `permission`: basta con uno de estos permisos. */
+  anyPermission?: string[];
   /** Visible para cualquier usuario autenticado (sin permiso). */
   public?: boolean;
 };
@@ -417,14 +419,14 @@ export const OPERATIONAL_MODULES: OperationalModuleConfig[] = [
         type: 'group',
         label: 'Punto de venta',
         items: [
-          { to: '/administracion/ventas', icon: 'fas fa-bolt', label: 'Nueva venta', exact: true, permission: P.salesEmit },
-          { to: '/administracion/ventas/historial', icon: 'fas fa-receipt', label: 'Mis comprobantes', permission: P.salesHistory },
+          { to: '/administracion/ventas', icon: 'fas fa-bolt', label: 'Nueva venta', exact: true, permission: P.adminSalesEmit },
+          { to: '/administracion/ventas/historial', icon: 'fas fa-receipt', label: 'Mis comprobantes', permission: P.adminSalesHistory },
         ],
       },
       {
         type: 'group',
         label: 'Catálogo',
-        items: [{ to: '/administracion/productos', icon: 'fas fa-box-open', label: 'Productos y servicios', permission: P.productsView }],
+        items: [{ to: '/administracion/productos', icon: 'fas fa-box-open', label: 'Productos y servicios', permission: P.adminProductsView }],
       },
     ],
   },
@@ -517,7 +519,7 @@ export const OPERATIONAL_MODULES: OperationalModuleConfig[] = [
         type: 'group',
         label: 'Facturación',
         items: [
-          { to: '/settings/fiscal-series', icon: 'fas fa-list-ol', label: 'Series y correlativos', permission: P.fiscalSeriesView },
+          { to: '/settings/fiscal-series', icon: 'fas fa-list-ol', label: 'Series y correlativos', anyPermission: [P.fiscalSeriesView, P.seriesAdministracionView] },
           { to: '/settings/einvoice', icon: 'fas fa-file-invoice', label: 'Facturación electrónica', permission: P.settingsFirmView },
         ],
       },
@@ -548,6 +550,7 @@ export function isComingSoonSlug(value: string): value is ComingSoonModuleSlug {
 /** Enlace visible: público (logueado) o con el permiso del ítem. */
 export function isSidebarLinkVisible(link: SidebarLinkItem): boolean {
   if (link.public) return true;
+  if (link.anyPermission?.length) return auth.hasAnyPermission(...link.anyPermission);
   const code = link.permission?.trim();
   if (!code) return false;
   return auth.hasPermission(code);

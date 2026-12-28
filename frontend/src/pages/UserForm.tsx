@@ -4,6 +4,7 @@ import { auth } from '../services/auth';
 import { usersService, type UserUpsertInput } from '../services/users';
 import { rolesService, type RoleRow } from '../services/roles';
 import SearchableSelect from '../components/SearchableSelect';
+import { AREAS } from '../navigation/areas';
 import { P } from '../rbac/codes';
 import PageHeading from '../components/ui/PageHeading';
 import Input from '../components/ui/Input';
@@ -50,7 +51,9 @@ const UserForm = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [roleId, setRoleId] = useState(0);
+  // Un rol por área (0 = sin acceso a esa área). El Super usuario no se combina con otros roles.
+  const [roleByArea, setRoleByArea] = useState<Record<string, number>>({});
+  const [isSuper, setIsSuper] = useState(false);
   const [active, setActive] = useState(true);
   const [dni, setDni] = useState('');
   const [phone, setPhone] = useState('');
@@ -72,8 +75,14 @@ const UserForm = () => {
           setUsername(u.username ?? '');
           setName(u.name ?? '');
           setEmail(u.email ?? '');
-          const first = u.roles?.[0];
-          setRoleId(first?.id ?? 0);
+          const byArea: Record<string, number> = {};
+          let superUser = false;
+          for (const r of u.roles ?? []) {
+            if (r.area === 'todas') superUser = true;
+            else if (r.area && !byArea[r.area]) byArea[r.area] = r.id;
+          }
+          setRoleByArea(byArea);
+          setIsSuper(superUser);
           setActive(Boolean(u.active ?? true));
           setDni(u.dni ?? '');
           setPhone(u.phone ?? '');
@@ -82,18 +91,16 @@ const UserForm = () => {
           passwordAutoManaged.current = false;
           usernameHadContentRef.current = true;
         } else {
-          const def = roles.find((r) => r.is_default);
-          if (def) {
-            setRoleId(def.id);
-          } else {
+          let def: RoleRow | undefined = roles.find((r) => r.is_default);
+          if (!def) {
             try {
-              const d = await rolesService.getDefault();
-              setRoleId(d.id);
+              def = await rolesService.getDefault();
             } catch {
               setError('No hay rol predeterminado. Configure uno en Roles y permisos.');
-              setRoleId(0);
             }
           }
+          if (def?.area && def.area !== 'todas') setRoleByArea({ [def.area]: def.id });
+          else if (def?.area === 'todas') setIsSuper(true);
           setPassword('');
           passwordAutoManaged.current = true;
           usernameHadContentRef.current = false;
@@ -140,8 +147,10 @@ const UserForm = () => {
       setError('No tienes permisos para realizar esta acción');
       return;
     }
-    if (!roleId) {
-      setError('Seleccione un rol');
+    const superRole = roleOptions.find((r) => r.area === 'todas');
+    const roleIds = isSuper && superRole ? [superRole.id] : AREAS.map((a) => roleByArea[a.id] ?? 0).filter((id) => id > 0);
+    if (roleIds.length === 0) {
+      setError('Elija al menos un rol (uno por cada área a la que el usuario tendrá acceso)');
       return;
     }
     if (!username.trim()) {
@@ -163,7 +172,7 @@ const UserForm = () => {
       username: username.trim(),
       name: name.trim(),
       email: email.trim() || undefined,
-      role_id: roleId,
+      role_ids: roleIds,
       password: isEdit ? (password.trim() ? password : undefined) : password.trim(),
       active,
       dni: dni.trim(),
@@ -287,20 +296,40 @@ const UserForm = () => {
               </button>
             </div>
           </div>
-          <div>
-            <label htmlFor="role" className="block text-sm font-medium text-slate-700 mb-1">
-              Rol
-            </label>
-            <SearchableSelect
-              id="role"
-              name="role"
-              value={roleId ? String(roleId) : ''}
-              onChange={(v) => setRoleId(Number(v) || 0)}
-              options={roleOptions.map((r) => ({
-                value: String(r.id),
-                label: r.name,
-              }))}
-            />
+          <div className="md:col-span-2 xl:col-span-3 space-y-3">
+            <div>
+              <span className="block text-sm font-medium text-slate-700">Roles por área</span>
+              <p className="text-xs text-slate-500">
+                El usuario tiene a lo sumo un rol por área. Sin rol en un área, no entra a ella.
+              </p>
+            </div>
+            {roleOptions.some((r) => r.area === 'todas') ? (
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={isSuper} onChange={(e) => setIsSuper(e.target.checked)} />
+                Acceso total (Super usuario): todas las áreas y todos los permisos
+              </label>
+            ) : null}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {AREAS.map((a) => (
+                <div key={a.id}>
+                  <label htmlFor={`role-${a.id}`} className="block text-sm font-medium text-slate-700 mb-1">
+                    {a.label}
+                  </label>
+                  <SearchableSelect
+                    id={`role-${a.id}`}
+                    name={`role-${a.id}`}
+                    value={roleByArea[a.id] ? String(roleByArea[a.id]) : ''}
+                    disabled={isSuper}
+                    placeholder="Sin acceso a esta área"
+                    onChange={(v) => setRoleByArea((prev) => ({ ...prev, [a.id]: Number(v) || 0 }))}
+                    options={[
+                      { value: '', label: 'Sin acceso a esta área' },
+                      ...roleOptions.filter((r) => r.area === a.id).map((r) => ({ value: String(r.id), label: r.name })),
+                    ]}
+                  />
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 

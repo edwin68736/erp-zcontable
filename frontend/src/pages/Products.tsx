@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { productsService, productPaths, PRODUCT_AREA_LABEL, type Product, type ProductArea } from '../services/products';
 import ProductCopyDialog from '../components/ProductCopyDialog';
 import { auth } from '../services/auth';
+import { productPerms } from '../rbac/areaPermissions';
 import { P } from '../rbac/codes';
 import Pagination from '../components/Pagination';
 import PageHeading from '../components/ui/PageHeading';
@@ -23,13 +24,15 @@ function parsePositiveInt(value: string | null, fallback: number): number {
 const Products = ({ area = 'contabilidad' }: { area?: ProductArea }) => {
   const paths = productPaths(area);
   const [copyOpen, setCopyOpen] = useState(false);
-  const canCopy = area === 'administracion' && auth.hasPermission(P.productsCreate);
+  const pp = productPerms(area);
+  // Copiar del catálogo de Contabilidad al de Administración: ver el de origen y crear en el de destino.
+  const canCopy = area === 'administracion' && auth.hasPermission(P.productsView) && auth.hasPermission(pp.create);
   const [searchParams, setSearchParams] = useSearchParams();
   const canUpsert = useMemo(
-    () => auth.hasPermission(P.productsCreate) || auth.hasPermission(P.productsUpdate),
-    [],
+    () => auth.hasPermission(pp.create) || auth.hasPermission(pp.update),
+    [pp],
   );
-  const canDelete = useMemo(() => auth.hasPermission(P.productsDelete), []);
+  const canDelete = useMemo(() => auth.hasPermission(pp.remove), [pp]);
 
   const initialQuery = searchParams.get('q') ?? '';
   const initialKind = searchParams.get('kind') ?? '';

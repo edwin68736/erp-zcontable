@@ -4,7 +4,7 @@ import { auth } from '../services/auth';
 import { usersService } from '../services/users';
 import type { User } from '../types/dashboard';
 import { P } from '../rbac/codes';
-import { formatUserRolesDisplay } from '../rbac/userRoles';
+import { AREAS } from '../navigation/areas';
 import PageHeading from '../components/ui/PageHeading';
 import { confirmDialog } from '../utils/confirmDialog';
 import Alert from '../components/ui/Alert';
@@ -127,9 +127,23 @@ const Users = () => {
                     <td className="px-4 py-3 text-slate-700 font-mono text-xs">{user.username}</td>
                     <td className="px-4 py-3 text-slate-700">{user.email?.trim() ? user.email : '—'}</td>
                     <td className="px-4 py-3 text-slate-700">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
-                        {formatUserRolesDisplay(user)}
-                      </span>
+                      {(user.roles ?? []).length === 0 ? (
+                        '—'
+                      ) : (
+                        <div className="flex flex-col items-start gap-1">
+                          {(user.roles ?? []).map((r) => (
+                            <span
+                              key={r.id}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200"
+                            >
+                              {AREAS.find((a) => a.id === r.area) ? (
+                                <span className="text-slate-400">{AREAS.find((a) => a.id === r.area)?.label} ·</span>
+                              ) : null}
+                              {r.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-700">
                       {user.active === false ? (

@@ -188,13 +188,12 @@ var registryDefs = []PermDef{
 	{RBACRolesManage, ModEstudio, "Roles y permisos", "Administrar roles y permisos"},
 	{RBACPermissionsCatalog, ModEstudio, "Roles y permisos", "Ver catálogo de permisos"},
 
-	{FiscalSeriesView, ModEstudio, "Series y correlativos", "Ver series y correlativos"},
-	{FiscalSeriesManage, ModEstudio, "Series y correlativos", "Gestionar series y correlativos"},
+	{FiscalSeriesView, ModEstudio, "Series y correlativos", "Ver las series y correlativos de Contabilidad"},
+	{FiscalSeriesManage, ModEstudio, "Series y correlativos", "Gestionar las series y correlativos de Contabilidad"},
+	{SeriesAdministracionView, ModEstudio, "Series y correlativos", "Ver las series y correlativos de Administración"},
+	{SeriesAdministracionManage, ModEstudio, "Series y correlativos", "Gestionar las series y correlativos de Administración"},
 
-	{AccessStudio, ModEstudio, "Alcance del estudio", "Ver TODAS las empresas del estudio (ignora el filtro por asignación)"},
-	{AccessAccounting, ModEstudio, "Áreas del estudio", "Entrar al área Contabilidad"},
-	{AccessAdministration, ModEstudio, "Áreas del estudio", "Entrar al área Administración"},
-	{AccessStudioArea, ModEstudio, "Áreas del estudio", "Entrar al área Estudio (ajustes generales y configuración de cada área)"},
+	{AccessStudio, ModFinanzas, "Alcance del estudio", "Ver TODAS las empresas del estudio (ignora el filtro por asignación)"},
 
 	// ───────────── Administración ─────────────
 	{AdminCalendarView, ModAdministracion, "Calendario", "Ver el calendario de Administración"},
@@ -204,6 +203,23 @@ var registryDefs = []PermDef{
 	{BooksManage, ModAdministracion, "Archivos contables", "Registrar y editar libros, imprimir etiquetas y archivarlos"},
 	{BooksLoan, ModAdministracion, "Archivos contables", "Entregar libros a los clientes y registrar su devolución"},
 	{BooksCatalog, ModAdministracion, "Archivos contables", "Administrar los tipos de libro"},
+
+	// Ventas de Administración (permisos propios; los de Contabilidad son otros).
+	{AdminSalesEmit, ModAdministracion, "Ventas", "Emitir comprobante (venta rápida)"},
+	{AdminSalesHistory, ModAdministracion, "Ventas", "Historial de ventas emitidas (las propias)"},
+	{AdminSalesHistoryAll, ModAdministracion, "Ventas", "Ver las ventas de todos los usuarios"},
+	{AdminSalesCatalogPick, ModAdministracion, "Ventas", "Buscar productos en venta"},
+	{AdminSalesCompaniesPick, ModAdministracion, "Ventas", "Seleccionar cliente en venta"},
+	{AdminSalesLinePriceEdit, ModAdministracion, "Ventas", "Modificar precio al vender"},
+	{AdminSalesAnnul, ModAdministracion, "Ventas", "Anular una venta con nota de crédito"},
+
+	// Productos y servicios de Administración (catálogo propio).
+	{AdminProductsView, ModAdministracion, "Productos y servicios", "Ver productos y servicios"},
+	{AdminProductsCreate, ModAdministracion, "Productos y servicios", "Crear producto o servicio"},
+	{AdminProductsUpdate, ModAdministracion, "Productos y servicios", "Editar producto o servicio"},
+	{AdminProductsDelete, ModAdministracion, "Productos y servicios", "Eliminar producto o servicio"},
+	{AdminProductCategoriesView, ModAdministracion, "Productos y servicios", "Ver categorías de producto"},
+	{AdminProductCategoriesCreate, ModAdministracion, "Productos y servicios", "Crear categoría de producto"},
 }
 
 // ─────────────────────────── Roles del sistema ────────────────────────────
@@ -220,11 +236,15 @@ const (
 	RoleEmisorComprobantes = "EmisorComprobantes"
 )
 
+// Los roles de Administración y Estudio (RoleAdmin…, RoleEstudio…) están en role_areas.go.
+
 // SystemRoleCodes todos los roles de sistema (para semilla y reconciliación).
 func SystemRoleCodes() []string {
 	return []string{
 		RoleSuperusuario, RoleAdministrador, RoleSupervisor, RoleContador,
 		RoleAsistente, RoleAnalista, RoleGerencia, RoleEmisorComprobantes,
+		RoleAdminEncargadoArchivos, RoleAdminAdministrador, RoleAdminGerencia,
+		RoleEstudioAdministrador, RoleEstudioFacturacion,
 	}
 }
 
@@ -248,14 +268,14 @@ var supervisorDeny = []string{
 
 // contadorDeny lo que NO tiene Contador (además de todo el módulo supervisores, ver contadorCodes).
 var contadorDeny = []string{
-	AccessStudio, AccessStudioArea, AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog,
+	AccessStudio, AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog,
 	UsersView, UsersCreate, UsersUpdate, UsersDelete,
 	RBACRolesView, RBACRolesManage, RBACPermissionsCatalog,
 	SettingsFirmView, SettingsFirmUpdate, SettingsFirmUploadLogo, SettingsFirmUploadBankLogo, SettingsFirmUploadPaymentQR,
 	CompaniesValidateRUC, CompaniesNextCode, CompaniesImportTemplate, CompaniesImportSpreadsheet,
 	CompaniesCreate, CompaniesUpdate, CompaniesStatus, CompaniesDelete,
 	SubscriptionPlansCreate, SubscriptionPlansUpdate, SubscriptionPlansTiers, SubscriptionPlansDelete,
-	PlanCategoriesDelete, PaymentsDelete, PaymentsViewVoided, ProductsDelete,
+	PlanCategoriesDelete, PaymentsDelete, PaymentsViewVoided, ProductsDelete, AdminProductsDelete,
 	FinanceSunatDueDatesManage,
 	CompanyCredentialsSolView, CompanyCredentialsInactiveView,
 	SecurityEventsView, SecurityDevicesManage,
@@ -263,7 +283,6 @@ var contadorDeny = []string{
 
 // asistenteCodes lista cerrada del rol Asistente.
 var asistenteCodes = []string{
-	AccessAccounting,
 	DashboardView,
 	CompaniesView, CompaniesAssignAssistant, CompaniesManagerUpdate,
 	ContactsView, ContactsCreate, ContactsUpdate, ContactsDelete,
@@ -288,7 +307,7 @@ var asistenteCodes = []string{
 
 // analistaCodes lista cerrada del rol Analista (avance de trabajo; sin asignar).
 var analistaCodes = []string{
-	AccessAccounting, CompaniesManagerUpdate,
+	CompaniesManagerUpdate, SettingsFirmBrandingView,
 	SupervisorsDashboardView, SupervisorsPeriodsView,
 	SupervisorsControlsView, SupervisorsControlsUpdate,
 	SupervisorsDeclarationsView, SupervisorsDeclarationsUpdate,
@@ -303,8 +322,8 @@ var analistaCodes = []string{
 
 // emisorCodes lista cerrada del rol Emisor de Comprobantes (POS).
 var emisorCodes = []string{
-	AccessAccounting, AccessAdministration, // Facturación (punto de venta) es del área Administración
 	SalesEmit, SalesHistory, SalesCatalogPick, SalesCompaniesPick, SalesLinePriceEdit,
+	AdminSalesEmit, AdminSalesHistory, AdminSalesCatalogPick, AdminSalesCompaniesPick, AdminSalesLinePriceEdit,
 	SettingsFirmBrandingView,
 }
 
@@ -382,7 +401,7 @@ func administradorCodes() []string {
 // para poder diferenciarlos sin tocar Administrador si en el futuro hace falta.
 func gerenciaSupervisorCodes() []string {
 	deny := append([]string(nil), supervisorDeny...)
-	deny = append(deny, AccessStudioArea, FinanceSunatDueDatesManage, SupervisorsPdt621ReceiveAny, SecurityEventsView, SecurityDevicesManage,
+	deny = append(deny, FinanceSunatDueDatesManage, SupervisorsPdt621ReceiveAny, SecurityEventsView, SecurityDevicesManage,
 		AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog)
 	return codesExcept(deny)
 }
@@ -400,6 +419,15 @@ func removeCode(codes []string, code string) []string {
 // RolePermissionCodes conjunto canónico de permisos de un rol de sistema.
 // FUENTE ÚNICA: semilla, reconciliación y tests derivan de aquí.
 func RolePermissionCodes(roleCode string) []string {
+	codes := rolePermissionCodesRaw(roleCode)
+	if roleCode == RoleSuperusuario || codes == nil {
+		return codes
+	}
+	// Cada rol solo lleva permisos de su área (más los comunes) y su permiso de entrada.
+	return restrictToArea(codes, RoleArea(roleCode))
+}
+
+func rolePermissionCodesRaw(roleCode string) []string {
 	switch roleCode {
 	case RoleSuperusuario:
 		return append([]string(nil), AllPermissionCodes...)
@@ -418,6 +446,16 @@ func RolePermissionCodes(roleCode string) []string {
 		return append([]string(nil), analistaCodes...)
 	case RoleEmisorComprobantes:
 		return append([]string(nil), emisorCodes...)
+	case RoleAdminEncargadoArchivos:
+		return adminEncargadoArchivosCodes()
+	case RoleAdminAdministrador:
+		return adminAdministradorCodes()
+	case RoleAdminGerencia:
+		return adminGerenciaCodes()
+	case RoleEstudioAdministrador:
+		return estudioAdministradorCodes()
+	case RoleEstudioFacturacion:
+		return estudioFacturacionCodes()
 	default:
 		return nil
 	}

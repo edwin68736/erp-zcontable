@@ -37,7 +37,7 @@ func (ctrl *RoleController) GetAPI(c fiber.Ctx) error {
 }
 
 func (ctrl *RoleController) CatalogAPI(c fiber.Ctx) error {
-	mods, err := ctrl.svc.CatalogModules()
+	mods, err := ctrl.svc.CatalogModules(c.Query("area", ""))
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"success": false, "message": err.Error()})
 	}
@@ -49,11 +49,12 @@ func (ctrl *RoleController) CreateAPI(c fiber.Ctx) error {
 		Code        string `json:"code"`
 		Name        string `json:"name"`
 		Description string `json:"description"`
+		Area        string `json:"area"`
 	}
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "JSON inválido"})
 	}
-	r, err := ctrl.svc.CreateRole(body.Code, body.Name, body.Description)
+	r, err := ctrl.svc.CreateRole(body.Code, body.Name, body.Description, body.Area)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": err.Error()})
 	}
@@ -108,11 +109,12 @@ func (ctrl *RoleController) CloneAPI(c fiber.Ctx) error {
 		Code        string `json:"code"`
 		Name        string `json:"name"`
 		Description string `json:"description"`
+		Area        string `json:"area"`
 	}
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": "JSON inválido"})
 	}
-	r, err := ctrl.svc.CloneRole(uint(id), body.Code, body.Name, body.Description)
+	r, err := ctrl.svc.CloneRole(uint(id), body.Code, body.Name, body.Description, body.Area)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"success": false, "message": err.Error()})
 	}

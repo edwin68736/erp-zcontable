@@ -17,7 +17,7 @@ import type { FiscalSeriesItem } from '../../services/fiscalDocumentSeries';
 
 import { auth } from '../../services/auth';
 
-import { P } from '../../rbac/codes';
+import { salesPerms } from '../../rbac/areaPermissions';
 
 import PosReceiptModal from '../../components/pos/PosReceiptModal';
 import PosSalePreviewModal from '../../components/pos/PosSalePreviewModal';
@@ -79,7 +79,8 @@ const PosSale = ({ area = 'administracion' }: PosSaleProps) => {
   const areaName = area === 'administracion' ? 'Administración' : 'Contabilidad';
   const salesPath = area === 'administracion' ? '/administracion/ventas' : '/ventas';
 
-  const canEditPrice = auth.hasPermission(P.salesLinePriceEdit);
+  const sp = salesPerms(area);
+  const canEditPrice = auth.hasPermission(sp.linePriceEdit);
 
   const [companies, setCompanies] = useState<Company[]>([]);
 
@@ -120,7 +121,7 @@ const PosSale = ({ area = 'administracion' }: PosSaleProps) => {
   const [clientSearchQuery, setClientSearchQuery] = useState('');
   const [quickClientOpen, setQuickClientOpen] = useState(false);
   const [quickClientSeed, setQuickClientSeed] = useState('');
-  const canAddClient = auth.hasPermission(P.salesCompaniesPick);
+  const canAddClient = auth.hasPermission(sp.companiesPick);
   const [firm, setFirm] = useState<{
     name?: string;
     ruc?: string;
@@ -640,7 +641,7 @@ const PosSale = ({ area = 'administracion' }: PosSaleProps) => {
 
 
 
-  if (!auth.hasPermission(P.salesEmit)) {
+  if (!auth.hasPermission(sp.emit)) {
 
     return <Navigate to={`${salesPath}/historial`} replace />;
 
@@ -660,11 +661,11 @@ const PosSale = ({ area = 'administracion' }: PosSaleProps) => {
 
         </div>
 
-        <Link to={`${salesPath}/historial`} className="text-sm text-primary-700 font-medium">
-
-          Ver historial →
-
-        </Link>
+        {auth.hasPermission(sp.history) ? (
+          <Link to={`${salesPath}/historial`} className="text-sm text-primary-700 font-medium">
+            Ver historial →
+          </Link>
+        ) : null}
 
       </div>
 

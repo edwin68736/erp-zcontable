@@ -35,6 +35,20 @@ func (ctrl *UserController) ListAPI(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"data": users})
 }
 
+// DirectoryAPI lista los usuarios sin datos personales (DNI, teléfono, dirección, correo): solo lo necesario para elegir a
+// alguien al asignar equipos o responsables. La lista completa (/users) es del área Estudio.
+func (ctrl *UserController) DirectoryAPI(c fiber.Ctx) error {
+	users, err := ctrl.userService.List()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+	out := make([]models.User, 0, len(users))
+	for _, u := range users {
+		out = append(out, models.User{ID: u.ID, Name: u.Name, Username: u.Username, Active: u.Active, Roles: u.Roles, PermissionCodes: u.PermissionCodes})
+	}
+	return c.JSON(fiber.Map{"data": out})
+}
+
 func (ctrl *UserController) GetAPI(c fiber.Ctx) error {
 	id, err := strconv.ParseUint(c.Params("id"), 10, 32)
 	if err != nil {
@@ -53,11 +67,13 @@ func (ctrl *UserController) CreateAPI(c fiber.Ctx) error {
 		Name     string `json:"name"`
 		Email    string `json:"email"`
 		Password string `json:"password"`
-		RoleID   uint   `json:"role_id"`
-		Active   *bool  `json:"active"`
-		DNI      string `json:"dni"`
-		Phone    string `json:"phone"`
-		Address  string `json:"address"`
+		// RoleIDs un rol por área (Contabilidad, Administración, Estudio). RoleID es la forma antigua (un solo rol).
+		RoleIDs []uint `json:"role_ids"`
+		RoleID  uint   `json:"role_id"`
+		Active  *bool  `json:"active"`
+		DNI     string `json:"dni"`
+		Phone   string `json:"phone"`
+		Address string `json:"address"`
 	}
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Datos inválidos"})
@@ -66,7 +82,7 @@ func (ctrl *UserController) CreateAPI(c fiber.Ctx) error {
 	if body.Active != nil {
 		active = *body.Active
 	}
-	u, generated, err := ctrl.userService.Create(body.Username, body.Name, body.Email, body.Password, body.RoleID, body.DNI, body.Phone, body.Address, active)
+	u, generated, err := ctrl.userService.Create(body.Username, body.Name, body.Email, body.Password, roleIDsFromBody(body.RoleIDs, body.RoleID), body.DNI, body.Phone, body.Address, active)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -102,6 +118,7 @@ func (ctrl *UserController) UpdateAPI(c fiber.Ctx) error {
 		Name     string  `json:"name"`
 		Email    string  `json:"email"`
 		Password string  `json:"password"`
+		RoleIDs  []uint  `json:"role_ids"`
 		RoleID   *uint   `json:"role_id"`
 		Active   *bool   `json:"active"`
 		DNI      *string `json:"dni"`
@@ -111,7 +128,7 @@ func (ctrl *UserController) UpdateAPI(c fiber.Ctx) error {
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Datos inválidos"})
 	}
-	u, err := ctrl.userService.Update(uint(id), body.Username, body.Name, body.Email, body.Password, body.RoleID, body.Active, body.DNI, body.Phone, body.Address)
+	u, err := ctrl.userService.Update(uint(id), body.Username, body.Name, body.Email, body.Password, updateRoleIDs(body.RoleIDs, body.RoleID), body.Active, body.DNI, body.Phone, body.Address)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -141,4 +158,27 @@ func (ctrl *UserController) DeleteAPI(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(fiber.Map{"message": "Eliminado"})
+}
+
+// roleIDsFromBody roles pedidos al crear: la lista (un rol por área) o, en su forma antigua, un solo rol.
+func roleIDsFromBody(ids []uint, legacy uint) []uint {
+	if len(ids) > 0 {
+		return ids
+	}
+	if legacy > 0 {
+		return []uint{legacy}
+	}
+	return nil
+}
+
+// updateRoleIDs roles pedidos al editar: nil = no cambian; una lista vacía enviada a propósito es un error (elija al
+// menos un rol) que valida el servicio.
+func updateRoleIDs(ids []uint, legacy *uint) []uint {
+	if ids != nil {
+		return ids
+	}
+	if legacy != nil && *legacy > 0 {
+		return []uint{*legacy}
+	}
+	return nil
 }

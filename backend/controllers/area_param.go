@@ -6,6 +6,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"miappfiber/database"
+	"miappfiber/middleware"
 	"miappfiber/models"
 )
 
@@ -15,7 +16,8 @@ import (
 func areaParam(c fiber.Ctx) string {
 	v := strings.ToLower(strings.TrimSpace(c.Query("area", "")))
 	if v == "todas" || v == "all" {
-		return ""
+		// «Todas», pero solo las áreas en las que el usuario tiene permiso en esa ruta.
+		return middleware.ScopedArea(c)
 	}
 	return models.NormalizeProductArea(v)
 }

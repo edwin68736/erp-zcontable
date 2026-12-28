@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"miappfiber/config"
+	"miappfiber/middleware"
 	"miappfiber/models"
 	"miappfiber/rbac"
 	"miappfiber/services"
@@ -50,7 +51,8 @@ func (ctrl *PosSaleController) IssueAPI(c fiber.Ctx) error {
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Datos inválidos"})
 	}
-	allowPrice := ctrl.hasPerm(c, rbac.SalesLinePriceEdit)
+	// Cada área tiene su propio permiso para cambiar el precio al vender.
+	allowPrice := ctrl.hasPerm(c, posAreaPerm(posIssueArea(body.Area), rbac.SalesLinePriceEdit, rbac.AdminSalesLinePriceEdit))
 	rec, err := ctrl.svc.IssuePosSale(uid, body, allowPrice)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
@@ -64,7 +66,8 @@ func (ctrl *PosSaleController) ListAPI(c fiber.Ctx) error {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "No autenticado"})
 	}
 	page, perPage := parsePageParams(c)
-	onlyOwn := !ctrl.hasPerm(c, rbac.FiscalReceiptsList)
+	area := posListArea(c.Query("area"))
+	onlyOwn := !ctrl.hasPerm(c, posAreaPerm(area, rbac.FiscalReceiptsList, rbac.AdminSalesHistoryAll))
 	var companyID *uint
 	if cid := c.Query("company_id"); cid != "" {
 		if id64, e := strconv.ParseUint(cid, 10, 32); e == nil && id64 > 0 {
@@ -101,7 +104,8 @@ func (ctrl *PosSaleController) GetAPI(c fiber.Ctx) error {
 	if err != nil || id == 0 {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "ID inválido"})
 	}
-	onlyOwn := !ctrl.hasPerm(c, rbac.FiscalReceiptsList)
+	rcptArea := middleware.ScopedArea(c)
+	onlyOwn := !ctrl.hasPerm(c, posAreaPerm(rcptArea, rbac.FiscalReceiptsList, rbac.AdminSalesHistoryAll))
 	rec, err := ctrl.svc.GetPosSaleDetail(uint(id), uid, onlyOwn)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
@@ -145,7 +149,7 @@ func (ctrl *PosSaleController) ListProductsAPI(c fiber.Ctx) error {
 		}
 	}
 	items, total, err := ctrl.product.ListPaged(services.ProductListParams{
-		Query: q, Kind: kind, Active: "1", Area: models.ProductAreaAdministracion,
+		Query: q, Kind: kind, Active: "1", Area: posListArea(c.Query("area")),
 	}, page, perPage)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
@@ -221,3 +225,22 @@ func parsePageParams(c fiber.Ctx) (page, perPage int) {
 	}
 	return page, perPage
 }
+
+// posAreaPerm devuelve el permiso que corresponde al área: el de Contabilidad o su copia propia de Administración.
+func posAreaPerm(area, contabilidad, administracion string) string {
+	if area == models.ProductAreaAdministracion {
+		return administracion
+	}
+	return contabilidad
+}
+
+// posIssueArea área de una venta: vacío = Administración (compatibilidad con el POS original).
+func posIssueArea(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return models.ProductAreaAdministracion
+	}
+	return models.NormalizeProductArea(v)
+}
+
+// posListArea área del historial / catálogo del POS: vacío = Administración.
+func posListArea(v string) string { return posIssueArea(v) }
