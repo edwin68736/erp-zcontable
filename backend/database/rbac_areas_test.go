@@ -404,3 +404,35 @@ func TestRolesByArea_separaLosRolesQueMezclabanAreas(t *testing.T) {
 		t.Errorf("volver a sembrar creó roles: %d → %d", before, after)
 	}
 }
+
+// Un Emisor de Comprobantes de una base anterior (sin usuarios) pierde los permisos de venta de Contabilidad; debe quedar con
+// los de Administración, una sola vez (lo que el administrador quite después no se repone).
+func TestRoles_emisorRecuperaSusPermisosDeAdministracion(t *testing.T) {
+	db := setupRBACTestDB(t)
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 1: %v", err)
+	}
+	var emisor models.Role
+	db.Where("code = ?", rbac.RoleEmisorComprobantes).First(&emisor)
+	db.Where("role_id = ?", emisor.ID).Delete(&models.RolePermission{})
+	var viejo models.Permission
+	db.Where("code = ?", rbac.SalesEmit).First(&viejo)
+	db.Create(&models.RolePermission{RoleID: emisor.ID, PermissionID: viejo.ID})
+	db.Where("name = ?", "rbac_emisor_admin_permissions_v1").Delete(&models.SchemaMigration{})
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 2: %v", err)
+	}
+	codes := roleCodes(t, db, rbac.RoleEmisorComprobantes)
+	if _, ok := codes[rbac.AdminSalesEmit]; !ok {
+		t.Fatalf("el Emisor debía recuperar emitir en Administración: %v", codes)
+	}
+	var perm models.Permission
+	db.Where("code = ?", rbac.AdminSalesEmit).First(&perm)
+	db.Where("role_id = ? AND permission_id = ?", emisor.ID, perm.ID).Delete(&models.RolePermission{})
+	if err := SeedRBAC(db); err != nil {
+		t.Fatalf("SeedRBAC 3: %v", err)
+	}
+	if _, ok := roleCodes(t, db, rbac.RoleEmisorComprobantes)[rbac.AdminSalesEmit]; ok {
+		t.Fatal("el permiso quitado por el administrador se repuso solo")
+	}
+}

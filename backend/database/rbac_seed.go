@@ -94,6 +94,9 @@ func SeedRBAC(db *gorm.DB) error {
 	if err := retireAreaAccessPermissions(db); err != nil {
 		return err
 	}
+	if err := restoreEmisorAdministrationPermissions(db); err != nil {
+		return err
+	}
 	if err := ensureDefaultRole(db); err != nil {
 		return err
 	}
@@ -675,6 +678,23 @@ var adminOwnPermissionPairs = [][2]string{
 	{rbac.ProductCategoriesCreate, rbac.AdminProductCategoriesCreate},
 	{rbac.FiscalSeriesView, rbac.SeriesAdministracionView},
 	{rbac.FiscalSeriesManage, rbac.SeriesAdministracionManage},
+}
+
+// restoreEmisorAdministrationPermissions devuelve al Emisor de Comprobantes sus permisos de venta de Administración. Ese rol
+// existía antes de las áreas con los permisos de venta de Contabilidad; al repartir por área se le quitan por ser de otra
+// área y, si no tenía usuarios (no recibió la copia propia), quedaba sin poder emitir. Se hace una sola vez.
+func restoreEmisorAdministrationPermissions(db *gorm.DB) error {
+	return applyMigrationOnce(db, "rbac_emisor_admin_permissions_v1", func(tx *gorm.DB) error {
+		for _, code := range []string{
+			rbac.AdminSalesEmit, rbac.AdminSalesHistory, rbac.AdminSalesCatalogPick,
+			rbac.AdminSalesCompaniesPick, rbac.AdminSalesLinePriceEdit,
+		} {
+			if err := backfillRolePermission(tx, rbac.RoleEmisorComprobantes, code); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // backfillAdministrationOwnPermissions reparte, una sola vez, los permisos propios de Administración (copias de los de
