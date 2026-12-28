@@ -3,6 +3,7 @@ import { PDFDocument } from 'pdf-lib';
 import type { Company } from '../../types/dashboard';
 import type { PosCartLine } from '../../services/posSales';
 import { buildFiscalReceiptPreviewBlob } from '../../pdf/fiscalReceiptPdf';
+import { receiptTotalsRows } from '../../pdf/fiscalReceiptPdfBuild';
 import { PREVIEW_NUMBER, buildPosSaleDraft, validateDraft } from './posSaleDraft';
 
 const company = { id: 7, ruc: '20610043098', business_name: 'CLIENTE SAC', address: 'AV. PRUEBA 123', status: 'active' } as Company;
@@ -45,5 +46,39 @@ describe('vista previa de la nueva venta', () => {
     const doc = await PDFDocument.load(new Uint8Array(await blob.arrayBuffer()));
     expect(doc.getPageCount()).toBeGreaterThanOrEqual(1);
     expect(blob.type).toBe('application/pdf');
+  });
+});
+
+describe('desglose de IGV en el pie del comprobante', () => {
+  const rowsFor = (sunatCode: string) => receiptTotalsRows(buildPosSaleDraft(input({ sunatCode })));
+
+  it('boleta y factura desglosan OP. GRAVADA e IGV', () => {
+    for (const code of ['03', '01']) {
+      const rows = rowsFor(code);
+      expect(rows.map((r) => r.label)).toEqual(['OP. GRAVADA', 'IGV (18%)']);
+      expect(rows[0].value).toMatch(/200\.00/);
+      expect(rows[1].value).toMatch(/36\.00/);
+    }
+  });
+
+  it('la nota de crédito también desglosa', () => {
+    const draft = { ...buildPosSaleDraft(input()), document_type_id: '07' };
+    expect(receiptTotalsRows(draft).map((r) => r.label)).toEqual(['OP. GRAVADA', 'IGV (18%)']);
+  });
+
+  it('la nota de venta solo muestra el total (sin subtotal ni IGV)', () => {
+    expect(rowsFor('00')).toEqual([]);
+  });
+
+  it('con descuento lo muestra primero', () => {
+    const draft = { ...buildPosSaleDraft(input()), total_discount: 10 };
+    expect(receiptTotalsRows(draft).map((r) => r.label)).toEqual(['DESCUENTO', 'OP. GRAVADA', 'IGV (18%)']);
+  });
+
+  it('si el comprobante no trae subtotal ni IGV, los deduce del total', () => {
+    const draft = { ...buildPosSaleDraft(input()), subtotal: undefined, tax_amount: undefined };
+    const rows = receiptTotalsRows(draft);
+    expect(rows[0].value).toMatch(/200\.00/);
+    expect(rows[1].value).toMatch(/36\.00/);
   });
 });

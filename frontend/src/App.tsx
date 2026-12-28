@@ -140,7 +140,7 @@ function App() {
         
         <Route element={<ProtectedRoute />}>
           <Route path="/" element={<Layout />}>
-            {/* Entrada: el selector de áreas (con una sola área asignada pasa directo a su Inicio). */}
+            {/* Entrada: el selector de áreas. Sin permiso propio: lo ve todo el que inicie sesión (las áreas sin acceso salen bloqueadas). */}
             <Route index element={<AreaSelector />} />
             <Route path="contabilidad" element={guard(P.accessAccounting, <Home area="contabilidad" />)} />
             <Route path="administracion" element={guard(P.accessAdministration, <Home area="administracion" />)} />

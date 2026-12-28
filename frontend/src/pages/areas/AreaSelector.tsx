@@ -1,9 +1,10 @@
 import { useEffect, useMemo } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import HomeRobot from '../../components/home/HomeRobot';
-import { getAccessibleAreas, permissionsLoaded } from '../../navigation/areas';
+import { AREAS, getAccessibleAreas, permissionsLoaded } from '../../navigation/areas';
 import { usePermissionsVersion } from '../../rbac/hooks';
 import { auth } from '../../services/auth';
+import { notify } from '../../utils/notify';
 import { AREA_BG_STYLE, areaAngles, areaNodeStyle, useAreaScene } from './useAreaScene';
 import './areaSelector.css';
 
@@ -14,8 +15,9 @@ const AREA_ART: Record<string, string> = {
 };
 
 /**
- * Pantalla de entrada (/): la persona elige a qué área del ERP va —Contabilidad o Administración—. Con una sola área
- * asignada entra directo. Vista propia e independiente del Inicio de cada área (solo comparte el dibujo del robot).
+ * Pantalla de entrada (/): la persona elige a qué área del ERP va —Contabilidad o Administración—. Se muestra SIEMPRE
+ * (no exige ningún permiso, ni siquiera con una sola área): las áreas a las que no tiene acceso aparecen bloqueadas.
+ * Vista propia e independiente del Inicio de cada área (solo comparte el dibujo del robot).
  */
 const AreaSelector = () => {
   usePermissionsVersion();
@@ -23,7 +25,8 @@ const AreaSelector = () => {
   const user = auth.getUser();
   const displayName = user?.name?.trim() || user?.username?.trim() || 'Usuario';
   const firstName = displayName.split(/\s+/)[0].toUpperCase();
-  const areas = getAccessibleAreas();
+  const areas = AREAS;
+  const accessibleIds = getAccessibleAreas().map((a) => a.id);
   const angles = useMemo(() => areaAngles(areas.length), [areas.length]);
   const { rootRef, onMove, onLeave } = useAreaScene();
 
@@ -34,14 +37,14 @@ const AreaSelector = () => {
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
       const n = Number(e.key);
-      if (Number.isInteger(n) && n >= 1 && n <= areas.length) navigate(areas[n - 1].home);
+      if (Number.isInteger(n) && n >= 1 && n <= areas.length && accessibleIds.includes(areas[n - 1].id)) navigate(areas[n - 1].home);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [areas, navigate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [areas, navigate, accessibleIds.join(',')]);
 
-  if (areas.length === 1) return <Navigate to={areas[0].home} replace />;
-  const noAreas = areas.length === 0 && permissionsLoaded();
+  const noAreas = accessibleIds.length === 0 && permissionsLoaded();
 
   return (
     <div className="-mx-2 md:-mx-6 -mt-4 -mb-6">
@@ -64,19 +67,45 @@ const AreaSelector = () => {
               {areas.map((a, i) => (
                 <div key={a.id} className="as-node" style={areaNodeStyle(angles[i], i)}>
                   <img className="as-art" src={AREA_ART[a.id]} alt="" aria-hidden draggable={false} />
-                  <Link className={`as-card${a.ready ? '' : ' as-card--soon'}`} to={a.home} title={`Entrar a ${a.label} (tecla ${i + 1})`}>
-                    <span className="as-card-top">
-                      <span className="as-ico">
-                        <i className={a.icon} aria-hidden />
+                  {accessibleIds.includes(a.id) ? (
+                    <Link className={`as-card${a.ready ? '' : ' as-card--soon'}`} to={a.home} title={`Entrar a ${a.label} (tecla ${i + 1})`}>
+                      <span className="as-card-top">
+                        <span className="as-ico">
+                          <i className={a.icon} aria-hidden />
+                        </span>
+                        <span className="as-chip">{a.ready ? 'Disponible' : 'Próximamente'}</span>
                       </span>
-                      <span className="as-chip">{a.ready ? 'Disponible' : 'Próximamente'}</span>
-                    </span>
-                    <span className="as-title">{a.label}</span>
-                    <span className="as-desc">{a.description}</span>
-                    <span className="as-go">
-                      Entrar <i className="fas fa-arrow-right" aria-hidden />
-                    </span>
-                  </Link>
+                      <span className="as-title">{a.label}</span>
+                      <span className="as-desc">{a.description}</span>
+                      <span className="as-go">
+                        Entrar <i className="fas fa-arrow-right" aria-hidden />
+                      </span>
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      className="as-card as-card--locked"
+                      title={`Sin acceso a ${a.label}`}
+                      onClick={() =>
+                        notify.warning(
+                          'Sin acceso a esta área',
+                          `Su usuario no tiene acceso a ${a.label}. Pídale al administrador del estudio que se lo asigne en Roles y permisos.`,
+                        )
+                      }
+                    >
+                      <span className="as-card-top">
+                        <span className="as-ico">
+                          <i className={a.icon} aria-hidden />
+                        </span>
+                        <span className="as-chip">Sin acceso</span>
+                      </span>
+                      <span className="as-title">{a.label}</span>
+                      <span className="as-desc">{a.description}</span>
+                      <span className="as-go">
+                        Bloqueada <i className="fas fa-lock" aria-hidden />
+                      </span>
+                      </button>
+                  )}
                 </div>
               ))}
             </section>

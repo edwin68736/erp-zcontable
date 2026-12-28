@@ -88,6 +88,31 @@ const money = (v: number) =>
 /** Monto con símbolo y espacio: «S/ 450.00» */
 const moneyPen = (v: number) => `S/ ${money(v)}`;
 
+/**
+ * Boleta (03), factura (01) y nota de crédito (07) discriminan el IGV (OP. GRAVADA + IGV + TOTAL). La nota de venta
+ * (00) y los demás internos NO: sus precios ya lo incluyen y solo muestran el total.
+ */
+export function receiptShowsIgvBreakdown(receipt: PosSaleDetail): boolean {
+  const c = (receipt.document_type_id ?? '').trim();
+  return c === '01' || c === '03' || c === '07';
+}
+
+/** Filas previas al TOTAL en el pie del comprobante: descuento (si hay) y, en boleta/factura/NC, OP. GRAVADA e IGV. */
+export function receiptTotalsRows(receipt: PosSaleDetail): { label: string; value: string }[] {
+  const rows: { label: string; value: string }[] = [];
+  const total = Number(receipt.total ?? 0);
+  const discount = Number(receipt.total_discount ?? 0);
+  if (discount > 0.005) rows.push({ label: 'DESCUENTO', value: `-${moneyPen(discount)}` });
+  if (receiptShowsIgvBreakdown(receipt)) {
+    const hasParts = receipt.subtotal != null && receipt.tax_amount != null;
+    const base = hasParts ? Number(receipt.subtotal) : Math.round((total / 1.18) * 100) / 100;
+    const igv = hasParts ? Number(receipt.tax_amount) : Math.round((total - base) * 100) / 100;
+    rows.push({ label: 'OP. GRAVADA', value: moneyPen(base) });
+    rows.push({ label: 'IGV (18%)', value: moneyPen(igv) });
+  }
+  return rows;
+}
+
 /** Helvetica WinAnsi no admite guiones Unicode ni em dash; normaliza antes de drawText. */
 function pdfSafeText(text: string): string {
   return (text ?? '')
@@ -686,7 +711,7 @@ function estimateTicketHeight(receipt: PosSaleDetail, firm: FirmConfig | null, d
       ? 0
       : wrapLinesByWidthMultiline(addrText, dataFont, TICKET_SZ_KV, addrValueW, 12).length * 9 + 2;
   const einvH = isElectronicReceipt(receipt) ? EINVOICE_TICKET_BLOCK_H : 0;
-  return Math.min(1800, Math.max(440, 300 + itemsH + bankH + payLines * 14 + 70 + addrH + einvH));
+  return Math.min(1800, Math.max(440, 300 + itemsH + bankH + payLines * 14 + 70 + receiptTotalsRows(receipt).length * 9 + addrH + einvH));
 }
 
 export async function buildFiscalReceiptA4Pdf(
@@ -928,7 +953,8 @@ async function buildFiscalReceiptSheetPdf(
   }
 
   const tableHeadH = 14;
-  const totalsSectionH = 22;
+  const totalsExtraRows = receiptTotalsRows(receipt);
+  const totalsSectionH = 22 + totalsExtraRows.length * 11;
   const totalsGap = 18;
   const sellerH = 14;
   const footerBlockH = 18;
@@ -1022,12 +1048,11 @@ async function buildFiscalReceiptSheetPdf(
 
   // -- Totales (debajo de la tabla, alineados a la derecha) --
   const total = receipt.total ?? 0;
-  const discount = receipt.total_discount ?? 0;
   const totalsRight = PAGE_W - M;
   let totalsLineY = totalsStartY;
-  if (discount > 0.005) {
-    drawRightText(page, `DESCUENTO: -${moneyPen(discount)}`, totalsRight, totalsLineY, 8, font, C.black);
-    totalsLineY -= 11;
+  for (const row of totalsExtraRows) {
+    drawRightText(page, `${row.label}: ${row.value}`, totalsRight, totalsLineY, 8, font, C.black);
+    totalsLineY += 11;
   }
   drawRightText(page, `TOTAL A PAGAR: ${moneyPen(total)}`, totalsRight, totalsLineY, 9, fontB, C.black);
 
@@ -1293,12 +1318,11 @@ export async function buildFiscalReceiptTicketPdf(
   y += 10;
 
   const total = receipt.total ?? 0;
-  const discount = receipt.total_discount ?? 0;
-  if (discount > 0.005) {
-    const discLabel = `DESCUENTO: -${moneyPen(discount)}`;
-    const dlw = fontB.widthOfTextAtSize(discLabel, TICKET_SZ_BODY);
-    page.drawText(pdfSafeText(discLabel), {
-      x: TICKET_W - TICKET_M - dlw,
+  for (const row of receiptTotalsRows(receipt)) {
+    const rowLabel = `${row.label}: ${row.value}`;
+    const rlw = fontB.widthOfTextAtSize(pdfSafeText(rowLabel), TICKET_SZ_BODY);
+    page.drawText(pdfSafeText(rowLabel), {
+      x: TICKET_W - TICKET_M - rlw,
       y: topY(page, y + 7),
       size: TICKET_SZ_BODY,
       font: fontB,

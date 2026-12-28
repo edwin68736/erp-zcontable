@@ -310,3 +310,22 @@
     order: -2;
   }
 }
+
+.as-card--locked {
+  background: rgba(24, 40, 44, 0.82);
+  border-color: #4b6168;
+  color: #b7c4c8;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.as-card--locked:hover {
+  background: rgba(32, 52, 57, 0.9);
+}
+.as-card--locked .as-ico {
+  opacity: 0.6;
+}
+.as-card--locked .as-chip {
+  background: rgba(255, 255, 255, 0.1);
+  color: #d3dde0;
+}
