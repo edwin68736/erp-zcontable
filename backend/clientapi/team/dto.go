@@ -7,7 +7,8 @@ type MemberDTO struct {
 	RoleLabel   string `json:"role_label"`
 	WorkPhone   string `json:"work_phone,omitempty"`
 	WorkEmail   string `json:"work_email,omitempty"`
-	HasPhoto    bool   `json:"has_photo"`
+	// PhotoURL ruta relativa autenticada de la foto (solo si la persona dio su permiso y tiene foto); vacía si no hay.
+	PhotoURL string `json:"photo_url,omitempty"`
 }
 
 // TeamDTO respuesta de GET /team.

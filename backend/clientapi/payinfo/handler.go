@@ -1,6 +1,7 @@
 package payinfo
 
 import (
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,34 @@ type Handler struct {
 func Register(r fiber.Router, d *kernel.Deps) {
 	h := &Handler{r: NewReader(d.DB), d: d}
 	r.Get("/payment-info", d.Guards.Session, d.Guards.Company, kernel.Audit(d, "payment_info.view"), h.Get)
+	r.Get("/payment-info/accounts/:id/qr", d.Guards.Session, d.Guards.Company, h.QR)
+}
+
+// QR imagen QR propia de una cuenta activa del estudio (dato de pago que ya ve todo cliente). Requiere sesión y empresa activa.
+func (h *Handler) QR(c fiber.Ctx) error {
+	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil || id == 0 || !h.d.Files.Enabled() {
+		return kernel.NotFound(c)
+	}
+	rel, err := h.r.AccountQRPath(uint(id))
+	if err != nil {
+		return kernel.ServerError(c, err)
+	}
+	if rel == "" {
+		return kernel.NotFound(c)
+	}
+	data, err := h.d.Files.Read(rel)
+	if err != nil {
+		return kernel.NotFound(c)
+	}
+	ct := http.DetectContentType(data)
+	if ct != "image/jpeg" && ct != "image/png" {
+		return kernel.NotFound(c)
+	}
+	c.Set(fiber.HeaderContentType, ct)
+	c.Set(fiber.HeaderCacheControl, "private, max-age=300")
+	c.Set("X-Content-Type-Options", "nosniff")
+	return c.Send(data)
 }
 
 func normType(t string) string {
@@ -88,8 +117,11 @@ func (h *Handler) Get(c fiber.Ctx) error {
 	out := PaymentInfoDTO{DocumentType: docType, Accounts: make([]AccountDTO, 0, len(accounts)),
 		BankLogoURL: logo, Observations: obs}
 	for _, a := range accounts {
-		out.Accounts = append(out.Accounts, AccountDTO{Bank: a.Bank, Holder: a.Holder, AccountType: a.AccountType,
-			AccountNumber: a.AccountNumber, CCI: a.CCI})
+		dto := AccountDTO{Bank: a.Bank, Holder: a.Holder, AccountType: a.AccountType, AccountNumber: a.AccountNumber, CCI: a.CCI}
+		if a.QRPath != "" {
+			dto.QRURL = kernel.APIPrefix + "/payment-info/accounts/" + strconv.FormatUint(uint64(a.ID), 10) + "/qr"
+		}
+		out.Accounts = append(out.Accounts, dto)
 	}
 	if len(out.Accounts) == 0 {
 		out.LegacyText = bankInfo

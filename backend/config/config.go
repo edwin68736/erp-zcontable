@@ -18,6 +18,9 @@ type Config struct {
 	ClientJWTSecret          string
 	ServerPort               string
 	StoragePath string
+	// ClientPrivatePath carpeta de archivos PRIVADOS de la app de clientes (PDF de liquidaciones, fotos del equipo, QR de
+	// cuentas): nunca se sirve como estática. Vacío = «<STORAGE_PATH>-private».
+	ClientPrivatePath string
 }
 
 var AppConfig *Config
@@ -37,6 +40,7 @@ func Load() error {
 		ClientJWTSecret:          getEnv("CLIENT_JWT_SECRET", ""),
 		ServerPort:               getEnv("PORT", "3000"),
 		StoragePath: getEnv("STORAGE_PATH", "./storage"),
+		ClientPrivatePath: getEnv("CLIENT_PRIVATE_PATH", ""),
 	}
 	return nil
 }

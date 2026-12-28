@@ -10,6 +10,8 @@ type AccountDTO struct {
 	AccountType   string `json:"account_type,omitempty"`
 	AccountNumber string `json:"account_number,omitempty"`
 	CCI           string `json:"cci,omitempty"`
+	// QRURL ruta relativa autenticada del QR propio de la cuenta (si el estudio subió uno).
+	QRURL string `json:"qr_url,omitempty"`
 }
 
 // QRDTO código QR de pago (Yape/Plin).

@@ -148,10 +148,9 @@ func TestLiquidacion_detalleHonorariosEImpuestosInformativos(t *testing.T) {
 	if _, has := out["data"].(map[string]any)["taxes"]; has {
 		t.Errorf("sin impuestos cargados el bloque debe omitirse: %v", out["data"])
 	}
-	// El PDF aún no se guarda al emitir: 404 con mensaje claro.
-	code, out = e.do("GET", base+fmt.Sprintf("/settlements/%d/pdf", w.setl.ID), nil, w.tokA, cid(w.a))
-	if code != 404 || str(out, "code") != "pdf_not_available" {
-		t.Errorf("pdf: %d %v", code, out)
+	// El PDF se genera en el servidor (D-40): ver pdf_test.go.
+	if code, _ := e.do("GET", base+fmt.Sprintf("/settlements/%d/pdf", w.setl.ID), nil, w.tokA, cid(w.a)); code != 200 {
+		t.Errorf("pdf: %d", code)
 	}
 }
 
@@ -296,8 +295,8 @@ func TestEstadoDeCuenta_paginacionYPeriodoInvalido(t *testing.T) {
 	if code, _ := e.do("GET", base+"/statement?date_from=2026-12-10&date_to=2026-12-01", nil, w.tokA, cid(w.a)); code != 400 {
 		t.Errorf("rango invertido: %d", code)
 	}
-	if code, _ := e.do("GET", base+"/statement/pdf", nil, w.tokA, cid(w.a)); code != 404 {
-		t.Errorf("pdf del estado aún no disponible: %d", code)
+	if code, _ := e.do("GET", base+"/statement/pdf?period=2026-13", nil, w.tokA, cid(w.a)); code != 400 {
+		t.Errorf("pdf con periodo inválido: %d", code)
 	}
 }
 
@@ -554,7 +553,7 @@ func TestEquipoYAjustes(t *testing.T) {
 	e.db.Create(&store.ClientTeamProfile{UserID: sup.ID, DisplayName: "Jefe Supervisor", Visible: true})
 	_, out := e.do("GET", base+"/team", nil, w.tokA, cid(w.a))
 	if str(out, "data", "accountant", "display_name") != "CPC Ana Pérez" || str(out, "data", "accountant", "role_label") != "Contadora asignada" ||
-		str(out, "data", "accountant", "has_photo") != "true" {
+		str(out, "data", "accountant", "photo_url") != "/api/client/v1/team/accountant/photo" {
 		t.Errorf("contadora: %v", out["data"])
 	}
 	if out["data"].(map[string]any)["assistant"] != nil {

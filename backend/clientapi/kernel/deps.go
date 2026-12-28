@@ -16,6 +16,8 @@ type Deps struct {
 	// Now reloj (se fija en pruebas).
 	Now    func() time.Time
 	Guards Guards
+	// Files almacenamiento privado (puede estar deshabilitado: ver PrivateStore.Enabled).
+	Files *PrivateStore
 }
 
 // Guards los middleware del módulo, ya construidos.
@@ -37,7 +39,7 @@ func NewDeps(db *gorm.DB, cfg Config, now func() time.Time) *Deps {
 	if now == nil {
 		now = time.Now
 	}
-	d := &Deps{DB: db, Cfg: cfg, Now: now, Tokens: NewTokens(cfg, now)}
+	d := &Deps{DB: db, Cfg: cfg, Now: now, Tokens: NewTokens(cfg, now), Files: NewPrivateStore(cfg.PrivatePath)}
 	lim := NewLimiter(cfg.RateMax, cfg.RateWindow, now)
 	d.Guards = Guards{
 		Session:        sessionMiddleware(d, false),

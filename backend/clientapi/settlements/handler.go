@@ -1,6 +1,7 @@
 package settlements
 
 import (
+	"errors"
 	"strconv"
 	"time"
 
@@ -21,7 +22,7 @@ func Register(r fiber.Router, d *kernel.Deps) {
 	h := &Handler{r: NewReader(d.DB), d: d}
 	r.Get("/settlements", d.Guards.Session, d.Guards.Company, h.List)
 	r.Get("/settlements/:id", d.Guards.Session, d.Guards.Company, kernel.Audit(d, "settlement.view"), h.Detail)
-	r.Get("/settlements/:id/pdf", d.Guards.Session, d.Guards.Company, h.PDF)
+	r.Get("/settlements/:id/pdf", d.Guards.Session, d.Guards.Company, kernel.Audit(d, "settlement.pdf"), h.PDF)
 }
 
 var monthNames = [...]string{"", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"}
@@ -133,17 +134,19 @@ func (h *Handler) Detail(c fiber.Ctx) error {
 	return kernel.OK(c, out)
 }
 
-// PDF el PDF de la liquidación se guardará al emitirla (D-40) en una carpeta privada y este endpoint solo lo entregará.
-// Hoy el ERP lo arma únicamente en el navegador y todavía no lo guarda al emitir, así que responde 404 con un mensaje
-// claro (también para borrador, anulada o de otra empresa: la respuesta es la misma). TODO: servir el archivo guardado.
+// PDF entrega el PDF de la liquidación: el que se guardó al emitirla (D-40) o, si falta, lo genera ahora. Borrador, anulada o de
+// otra empresa: 404 igual que el detalle. Cada descarga queda en la bitácora.
 func (h *Handler) PDF(c fiber.Ctx) error {
-	if id, ok := parseID(c); ok {
-		if s, err := h.r.One(kernel.CompanyID(c), id); err != nil {
-			return kernel.ServerError(c, err)
-		} else if s != nil {
-			return kernel.Fail(c, fiber.StatusNotFound, "pdf_not_available",
-				"El PDF de esta liquidación aún no está disponible. Consulte el detalle en la pantalla.")
-		}
+	id, ok := parseID(c)
+	if !ok {
+		return kernel.NotFound(c)
 	}
-	return kernel.NotFound(c)
+	data, err := EnsurePDF(h.d, kernel.CompanyID(c), id)
+	if errors.Is(err, ErrNotFound) {
+		return kernel.NotFound(c)
+	}
+	if err != nil {
+		return kernel.ServerError(c, err)
+	}
+	return kernel.SendPDF(c, "liquidacion-"+c.Params("id")+".pdf", data)
 }

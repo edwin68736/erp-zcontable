@@ -807,6 +807,7 @@ func (s *TaxSettlementService) Emit(id uint) (*models.TaxSettlement, error) {
 	}); err != nil {
 		return nil, err
 	}
+	fireClientHook("liquidación emitida", OnSettlementIssued, ts.CompanyID, ts.ID)
 	return s.GetByID(id)
 }
 

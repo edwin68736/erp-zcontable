@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -91,4 +92,27 @@ func List(c fiber.Ctx, data any, p Pagination) error {
 func Take(q *gorm.DB, dest any) (found bool, err error) {
 	res := q.Limit(1).Find(dest)
 	return res.RowsAffected > 0, res.Error
+}
+
+// SendPDF entrega un PDF como descarga: nunca se guarda en caché (es información confidencial del cliente) y el navegador no
+// intenta adivinar el tipo. filename se limpia a letras, números, punto, guion y guion bajo.
+func SendPDF(c fiber.Ctx, filename string, data []byte) error {
+	var b strings.Builder
+	for _, r := range filename {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	name := b.String()
+	if name == "" {
+		name = "documento.pdf"
+	}
+	c.Set(fiber.HeaderContentType, "application/pdf")
+	c.Set(fiber.HeaderContentDisposition, `attachment; filename="`+name+`"`)
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	c.Set("X-Content-Type-Options", "nosniff")
+	return c.Send(data)
 }

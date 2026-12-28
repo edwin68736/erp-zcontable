@@ -21,7 +21,7 @@ type Handler struct {
 func Register(r fiber.Router, d *kernel.Deps) {
 	h := &Handler{r: NewReader(d.DB), d: d}
 	r.Get("/statement", d.Guards.Session, d.Guards.Company, kernel.Audit(d, "statement.view"), h.Get)
-	r.Get("/statement/pdf", d.Guards.Session, d.Guards.Company, h.PDF)
+	r.Get("/statement/pdf", d.Guards.Session, d.Guards.Company, kernel.Audit(d, "statement.pdf"), h.PDF)
 }
 
 var monthNames = [...]string{"", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"}
@@ -62,23 +62,22 @@ func strp(s string) *string {
 	return &s
 }
 
-// Get estado de cuenta de la empresa activa.
-func (h *Handler) Get(c fiber.Ctx) error {
-	companyID := kernel.CompanyID(c)
-	period, from, to, ok := resolvePeriod(c, h.d.Now())
-	if !ok {
-		return kernel.BadRequest(c, "invalid_period", "El periodo indicado no es válido.")
-	}
+// computed el estado de cuenta ya calculado para un periodo: todas las filas del periodo (sin paginar).
+type computed struct {
+	Company companyRow
+	Summary SummaryDTO
+	Rows    []MovementDTO
+}
+
+// compute arma el estado de cuenta de la empresa para el periodo [from, to]. found=false si la empresa no existe.
+func (h *Handler) compute(companyID uint, from, to time.Time) (c computed, found bool, err error) {
 	co, err := h.r.Company(companyID)
-	if err != nil {
-		return kernel.ServerError(c, err)
-	}
-	if co == nil {
-		return kernel.NotFound(c)
+	if err != nil || co == nil {
+		return computed{}, false, err
 	}
 	charges, err := h.r.Charges(companyID)
 	if err != nil {
-		return kernel.ServerError(c, err)
+		return computed{}, false, err
 	}
 	ids := make([]uint, 0, len(charges))
 	for _, ch := range charges {
@@ -86,11 +85,11 @@ func (h *Handler) Get(c fiber.Ctx) error {
 	}
 	details, err := h.r.ItemDetails(ids)
 	if err != nil {
-		return kernel.ServerError(c, err)
+		return computed{}, false, err
 	}
 	allocs, err := h.r.Allocations(companyID, ids)
 	if err != nil {
-		return kernel.ServerError(c, err)
+		return computed{}, false, err
 	}
 
 	ledger := buildLedger(charges, details, allocs)
@@ -121,7 +120,25 @@ func (h *Handler) Get(c fiber.Ctx) error {
 		}
 	}
 	closing := rules.Round2(opening + sumCharges - sumPayments)
+	return computed{Company: *co, Rows: rows, Summary: SummaryDTO{OpeningBalance: rules.Money(opening),
+		Charges: rules.Money(sumCharges), Payments: rules.Money(sumPayments), ClosingBalance: rules.Money(closing)}}, true, nil
+}
 
+// Get estado de cuenta de la empresa activa.
+func (h *Handler) Get(c fiber.Ctx) error {
+	companyID := kernel.CompanyID(c)
+	period, from, to, ok := resolvePeriod(c, h.d.Now())
+	if !ok {
+		return kernel.BadRequest(c, "invalid_period", "El periodo indicado no es válido.")
+	}
+	st, found, err := h.compute(companyID, from, to)
+	if err != nil {
+		return kernel.ServerError(c, err)
+	}
+	if !found {
+		return kernel.NotFound(c)
+	}
+	rows := st.Rows
 	page, per := kernel.ParsePage(c)
 	total := len(rows)
 	start := (page - 1) * per
@@ -137,18 +154,29 @@ func (h *Handler) Get(c fiber.Ctx) error {
 		pageRows = []MovementDTO{}
 	}
 	return kernel.OK(c, StatementDTO{
-		Company:     CompanyDTO{RUC: co.RUC, BusinessName: co.BusinessName},
+		Company:     CompanyDTO{RUC: st.Company.RUC, BusinessName: st.Company.BusinessName},
 		Period:      period,
-		Summary:     SummaryDTO{OpeningBalance: rules.Money(opening), Charges: rules.Money(sumCharges), Payments: rules.Money(sumPayments), ClosingBalance: rules.Money(closing)},
+		Summary:     st.Summary,
 		Movements:   pageRows,
 		Pagination:  kernel.NewPagination(page, per, total),
 		GeneratedAt: h.d.Now(),
 	})
 }
 
-// PDF el PDF del estado de cuenta se generará en el servidor (D-4), pero todavía no hay generador de PDF en el backend:
-// la app lo ofrece cuando este endpoint deje de responder 404. TODO: generar con el mismo diseño del PDF del ERP.
+// PDF estado de cuenta en PDF del periodo pedido (mismos parámetros que GET /statement: period o date_from/date_to), generado en
+// el servidor (D-4) con TODAS las filas del periodo, sin paginar. Solo honorarios; los impuestos no son deuda con el estudio.
 func (h *Handler) PDF(c fiber.Ctx) error {
-	return kernel.Fail(c, fiber.StatusNotFound, "pdf_not_available",
-		"El PDF del estado de cuenta aún no está disponible. Puede consultarlo en la pantalla.")
+	companyID := kernel.CompanyID(c)
+	period, from, to, ok := resolvePeriod(c, h.d.Now())
+	if !ok {
+		return kernel.BadRequest(c, "invalid_period", "El periodo indicado no es válido.")
+	}
+	data, found, err := h.buildPDF(companyID, period, from, to)
+	if err != nil {
+		return kernel.ServerError(c, err)
+	}
+	if !found {
+		return kernel.NotFound(c)
+	}
+	return kernel.SendPDF(c, "estado-de-cuenta-"+period.From+".pdf", data)
 }

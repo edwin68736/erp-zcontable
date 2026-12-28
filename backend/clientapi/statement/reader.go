@@ -13,6 +13,8 @@ type Reader interface {
 	Charges(companyID uint) ([]chargeRow, error)
 	ItemDetails(documentIDs []uint) (map[uint]string, error)
 	Allocations(companyID uint, documentIDs []uint) ([]allocRow, error)
+	// DefaultPayType tipo de cobro por defecto de la empresa («rh» o «factura»), para elegir los datos de pago del pie.
+	DefaultPayType(companyID uint) (string, error)
 }
 
 type gormReader struct{ db *gorm.DB }
@@ -23,11 +25,12 @@ func NewReader(db *gorm.DB) Reader { return &gormReader{db: db} }
 type companyRow struct {
 	RUC          string `gorm:"column:ruc"`
 	BusinessName string
+	Address      string
 }
 
 func (r *gormReader) Company(id uint) (*companyRow, error) {
 	var row companyRow
-	found, err := kernel.Take(r.db.Table("companies").Select("ruc, business_name").Where("id = ? AND deleted_at IS NULL", id), &row)
+	found, err := kernel.Take(r.db.Table("companies").Select("ruc, business_name, address").Where("id = ? AND deleted_at IS NULL", id), &row)
 	if err != nil || !found {
 		return nil, err
 	}
@@ -111,4 +114,10 @@ func (r *gormReader) Allocations(companyID uint, ids []uint) ([]allocRow, error)
 		Where("pa.deleted_at IS NULL AND p.deleted_at IS NULL AND p.voided_at IS NULL").
 		Order("p.date ASC, pa.id ASC").Scan(&rows).Error
 	return rows, err
+}
+
+func (r *gormReader) DefaultPayType(companyID uint) (string, error) {
+	var row struct{ DefaultPaymentDocumentType string }
+	_, err := kernel.Take(r.db.Table("companies").Select("default_payment_document_type").Where("id = ? AND deleted_at IS NULL", companyID), &row)
+	return row.DefaultPaymentDocumentType, err
 }

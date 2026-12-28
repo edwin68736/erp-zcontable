@@ -65,6 +65,8 @@ func newEnv(t *testing.T, mutate ...func(*kernel.Config)) *env {
 	e := &env{t: t, db: db}
 	e.setNow(time.Date(2026, 12, 27, 10, 0, 0, 0, rules.LimaLocation()))
 	cfg := kernel.DefaultConfig(testSecret)
+	cfg.PrivatePath = t.TempDir() // archivos privados (PDF guardados, fotos, QR)
+	cfg.StoragePath = t.TempDir() // carpeta pública del ERP: de aquí salen el logo y los QR de firm_config
 	for _, m := range mutate {
 		m(&cfg)
 	}

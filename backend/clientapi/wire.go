@@ -8,15 +8,19 @@ package clientapi
 
 import (
 	"log"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"miappfiber/clientapi/access"
+	"miappfiber/clientapi/alerts"
 	"miappfiber/clientapi/auth"
 	"miappfiber/clientapi/compliance"
 	"miappfiber/clientapi/devices"
 	"miappfiber/clientapi/duedates"
 	"miappfiber/clientapi/home"
 	"miappfiber/clientapi/kernel"
+	"miappfiber/clientapi/manage"
 	"miappfiber/clientapi/me"
 	"miappfiber/clientapi/notifications"
 	"miappfiber/clientapi/payinfo"
@@ -39,23 +43,66 @@ func NewDeps(db *gorm.DB, cfg *config.Config, now func() time.Time) (*kernel.Dep
 			"la API de la app de clientes (/api/client/v1) y la gestión de accesos NO se montan.")
 		return nil, false
 	}
-	return kernel.NewDeps(db, kernel.DefaultConfig(cfg.ClientJWTSecret), now), true
+	kc := kernel.DefaultConfig(cfg.ClientJWTSecret)
+	kc.StoragePath = cfg.StoragePath
+	kc.PrivatePath = privatePath(cfg)
+	return kernel.NewDeps(db, kc, now), true
+}
+
+// privatePath carpeta privada del módulo: CLIENT_PRIVATE_PATH o, por defecto, «<STORAGE_PATH>-private» (hermana de la carpeta
+// pública /storage, que el servidor sí sirve como estática: la privada jamás cuelga de ella).
+func privatePath(cfg *config.Config) string {
+	if p := strings.TrimSpace(cfg.ClientPrivatePath); p != "" {
+		return p
+	}
+	sp := strings.TrimSpace(cfg.StoragePath)
+	if sp == "" {
+		return ""
+	}
+	return filepath.Clean(sp) + "-private"
+}
+
+// Hooks ganchos que el ERP dispara hacia el módulo (ver services/client_hooks.go): main.go los conecta a
+// services.OnSettlementIssued y services.OnPaymentRegistered. Ninguno propaga errores ni pánicos.
+type Hooks struct {
+	// SettlementIssued una liquidación pasó a «emitida»: guarda su PDF (D-40) y avisa al cliente.
+	SettlementIssued func(companyID, settlementID uint)
+	// PaymentRegistered se registró un pago: avisa al cliente.
+	PaymentRegistered func(companyID, paymentID uint)
+}
+
+// NewHooks arma los ganchos con las dependencias del módulo.
+func NewHooks(d *kernel.Deps) *Hooks {
+	return &Hooks{
+		SettlementIssued:  func(companyID, id uint) { settlements.OnIssued(d, companyID, id) },
+		PaymentRegistered: func(companyID, id uint) { alerts.PaymentRegistered(d, companyID, id) },
+	}
 }
 
 // Wire monta la API del cliente bajo /api/client/v1. DEBE llamarse ANTES de routes.Setup: el grupo /api del personal
 // instala su JWT sobre todo el prefijo /api, y las rutas del cliente (que usan otro secreto) tienen que resolverse antes.
-// Devuelve false si no se montó (secreto sin configurar).
+// Devuelve false si no se montó (secreto sin configurar). Usa Setup si además necesita los ganchos.
 func Wire(app *fiber.App, db *gorm.DB, cfg *config.Config) bool {
+	return Setup(app, db, cfg) != nil
+}
+
+// Setup hace lo mismo que Wire y devuelve los ganchos que el ERP debe conectar (nil si no se montó). Además deja programada la
+// rutina diaria (avisos de vencimiento y depuración; se apaga con CLIENT_JOBS=false).
+func Setup(app *fiber.App, db *gorm.DB, cfg *config.Config) *Hooks {
 	d, ok := NewDeps(db, cfg, nil)
 	if !ok {
-		return false
+		return nil
 	}
 	if err := store.EnsureDefaults(db); err != nil {
 		log.Printf("clientapi: no se pudo crear la configuración inicial de la app: %v", err)
 	}
 	Mount(app, d)
 	log.Print("clientapi: API de la app de clientes montada en " + kernel.APIPrefix)
-	return true
+	if d.Files.Enabled() {
+		log.Print("clientapi: archivos privados en " + d.Cfg.PrivatePath + " (configure CLIENT_PRIVATE_PATH en un volumen persistente)")
+	}
+	alerts.StartDaily(d)
+	return NewHooks(d)
 }
 
 // Mount registra las rutas con las dependencias ya construidas (lo usan Wire y las pruebas).
@@ -85,5 +132,6 @@ func RegisterStaffRoutes(r fiber.Router, db *gorm.DB, cfg *config.Config) bool {
 		return false
 	}
 	access.Register(r, d)
+	manage.Register(r, d)
 	return true
 }

@@ -119,7 +119,11 @@ func main() {
 
 	// App Android de clientes (/api/client/v1): va ANTES de routes.Setup porque el grupo /api del personal instala su JWT
 	// sobre todo el prefijo /api. Si CLIENT_JWT_SECRET no está configurado, no monta nada y el resto arranca igual.
-	clientapi.Wire(app, database.DB, config.AppConfig)
+	if hooks := clientapi.Setup(app, database.DB, config.AppConfig); hooks != nil {
+		// Ganchos opcionales ERP → app de clientes: guardar el PDF y avisar al emitir una liquidación; avisar un pago.
+		services.OnSettlementIssued = hooks.SettlementIssued
+		services.OnPaymentRegistered = hooks.PaymentRegistered
+	}
 
 	routes.Setup(app)
 

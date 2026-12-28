@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Models todas las tablas del módulo, en el orden de migración (las usa database.AutoMigrate y las pruebas).
@@ -138,10 +139,23 @@ type ClientNotification struct {
 	Body      string `gorm:"size:1000"`
 	RefType   string `gorm:"size:30"`
 	RefID     string `gorm:"size:40"`
+	// DedupeKey evita avisos repetidos (p. ej. «liq:123»): índice único; NULL (comunicados manuales) no se compara. Los
+	// disparadores usan Notify, que ignora el segundo intento con la misma clave.
+	DedupeKey *string `gorm:"size:80;uniqueIndex:ux_client_notif_dedupe"`
 	CreatedAt time.Time
 }
 
 func (ClientNotification) TableName() string { return "client_notifications" }
+
+// Notify escribe un aviso en la bandeja de una empresa. Si n.DedupeKey ya existe no hace nada y devuelve created=false, de modo
+// que un disparador puede ejecutarse dos veces (o desde dos instancias) sin duplicar el aviso.
+func Notify(db *gorm.DB, n *ClientNotification) (created bool, err error) {
+	if n.CreatedAt.IsZero() {
+		n.CreatedAt = time.Now()
+	}
+	res := db.Clauses(clause.OnConflict{DoNothing: true}).Create(n)
+	return res.RowsAffected > 0, res.Error
+}
 
 // ClientNotificationRead marca de lectura por cuenta.
 type ClientNotificationRead struct {
@@ -208,9 +222,11 @@ type ClientPaymentAccount struct {
 	AccountType   string `gorm:"size:40"` // p. ej. «Cuenta corriente soles»
 	AccountNumber string `gorm:"size:40"`
 	CCI           string `gorm:"column:cci;size:40"`
-	SortOrder     int    `gorm:"not null;default:0"`
-	Active        bool   `gorm:"not null;default:true"`
-	UpdatedAt     time.Time
+	// QRPath imagen QR opcional de la cuenta (Yape/Plin), en la carpeta privada; vacío si no tiene.
+	QRPath    string `gorm:"column:qr_path;size:255"`
+	SortOrder int    `gorm:"not null;default:0"`
+	Active    bool   `gorm:"not null;default:true"`
+	UpdatedAt time.Time
 }
 
 func (ClientPaymentAccount) TableName() string { return "client_payment_accounts" }

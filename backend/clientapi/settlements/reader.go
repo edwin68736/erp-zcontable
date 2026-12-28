@@ -15,6 +15,7 @@ type Reader interface {
 	One(companyID, id uint) (*settlementRow, error)
 	Lines(settlementID uint) ([]lineRow, error)
 	Payments(ids []uint) (map[uint]paymentAgg, error)
+	Company(companyID uint) (*companyRow, error)
 }
 
 type gormReader struct{ db *gorm.DB }
@@ -32,9 +33,11 @@ type settlementRow struct {
 	Status            string
 	TotalHonorarios   float64
 	Pdt621JSON        string `gorm:"column:pdt621_json"`
+	// PaymentDocumentType solo para elegir el juego de datos de pago del PDF (rh | factura); no sale en ningún DTO.
+	PaymentDocumentType string
 }
 
-const settlementCols = "id, number, liquidation_period, period_label, issue_date, status, total_honorarios, pdt621_json"
+const settlementCols = "id, number, liquidation_period, period_label, issue_date, status, total_honorarios, pdt621_json, payment_document_type"
 
 // List solo liquidaciones VISIBLES de la empresa (emitida o cerrada); status opcional las filtra a una de las dos.
 func (r *gormReader) List(companyID uint, status string, page, perPage int) ([]settlementRow, int, error) {
@@ -174,4 +177,19 @@ func parseDBTime(s string) *time.Time {
 		}
 	}
 	return nil
+}
+
+// companyRow el cliente de la liquidación (solo razón social y RUC).
+type companyRow struct {
+	RUC          string `gorm:"column:ruc"`
+	BusinessName string
+}
+
+func (r *gormReader) Company(id uint) (*companyRow, error) {
+	var row companyRow
+	found, err := kernel.Take(r.db.Table("companies").Select("ruc, business_name").Where("id = ? AND deleted_at IS NULL", id), &row)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &row, nil
 }

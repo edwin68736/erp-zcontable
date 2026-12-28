@@ -26,6 +26,11 @@ type Config struct {
 	// RateMax / RateWindow límite de intentos fallidos por IP y por usuario en /auth/* (5 cada 15 min).
 	RateMax    int
 	RateWindow time.Duration
+	// PrivatePath carpeta de archivos PRIVADOS del módulo (PDF de liquidaciones, fotos del equipo, QR de cuentas). Nunca se
+	// sirve como estático: solo la entregan endpoints autenticados. Vacío = sin almacenamiento (los PDF se generan al vuelo).
+	PrivatePath string
+	// StoragePath carpeta pública del ERP (STORAGE_PATH): de ahí se LEEN el logo del estudio y los QR de firm_config.
+	StoragePath string
 }
 
 // DefaultConfig valores acordados en el diseño (§5).

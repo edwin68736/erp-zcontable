@@ -119,8 +119,17 @@ func (s *PaymentService) Create(input *models.Payment) error {
 	return err
 }
 
-// CreateFromParams registra pago con imputación simple, FIFO o manual. Devuelve el id del pago.
+// CreateFromParams registra pago con imputación simple, FIFO o manual. Devuelve el id del pago. Si el registro termina bien,
+// dispara el gancho opcional OnPaymentRegistered (nil por defecto; ver client_hooks.go).
 func (s *PaymentService) CreateFromParams(p *PaymentCreateParams) (uint, error) {
+	id, err := s.createFromParams(p)
+	if err == nil && id > 0 {
+		fireClientHook("pago registrado", OnPaymentRegistered, p.CompanyID, id)
+	}
+	return id, err
+}
+
+func (s *PaymentService) createFromParams(p *PaymentCreateParams) (uint, error) {
 	if p.CompanyID == 0 {
 		return 0, errors.New("la empresa es requerida")
 	}
