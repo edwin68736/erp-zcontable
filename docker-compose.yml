@@ -74,6 +74,13 @@ services:
 
       STORAGE_PATH: ${STORAGE_PATH}
 
+      # App de clientes (módulo clientapi). Sin CLIENT_JWT_SECRET (≥ 32 caracteres, distinta de JWT_SECRET) el módulo NO monta
+      # ninguna ruta y el ERP arranca igual. CLIENT_PRIVATE_PATH guarda PDF, fotos del equipo y QR fuera de /storage público;
+      # va en su propio volumen para que no se pierda al reconstruir. CLIENT_JOBS=false apaga la rutina diaria de avisos.
+      CLIENT_JWT_SECRET: ${CLIENT_JWT_SECRET:-}
+      CLIENT_PRIVATE_PATH: /app/storage-private
+      CLIENT_JOBS: ${CLIENT_JOBS:-}
+
       # Sin esto el contenedor corre en UTC — cualquier plazo con hora (p. ej. el corte de las
       # 10:30am de Buzón SOL, compare_mode=datetime) sale calculado 5 horas desfasado porque el
       # backend usa time.Local en Go, que hereda la zona horaria del sistema operativo del
@@ -82,6 +89,7 @@ services:
 
     volumes:
       - backend_storage:/app/storage
+      - backend_private:/app/storage-private
 
     depends_on:
       - mysql
@@ -124,3 +132,4 @@ volumes:
   mysql_data:
   traefik-letsencrypt:
   backend_storage:
+  backend_private:
