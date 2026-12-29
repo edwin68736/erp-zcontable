@@ -6,7 +6,7 @@ import PageHeading from '../components/ui/PageHeading';
 import Alert from '../components/ui/Alert';
 import ClientAccessPanel from '../components/clientAccess/ClientAccessPanel';
 
-/** Accesos de clientes (app «ZContable Clientes») de una empresa. La ruta exige el permiso client_access.manage. */
+/** Accesos de clientes (app «ZContable Clientes») de una empresa. La ruta exige el permiso estudio.client_access.manage. */
 const CompanyClientAccess = () => {
   const params = useParams();
   const companyId = params.companyID ? Number(params.companyID) : NaN;

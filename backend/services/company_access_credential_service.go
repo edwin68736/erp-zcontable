@@ -29,6 +29,9 @@ type CompanyAccessCredentialRow struct {
 	SupervisorUserID   *uint  `json:"supervisor_user_id,omitempty"`
 	AssistantUsername  string `json:"assistant_username"`
 	SupervisorUsername string `json:"supervisor_username"`
+	// Gerente de la empresa y su fecha de nacimiento (AAAA-MM-DD; vacía si no se registró).
+	ManagerName      string `json:"manager_name"`
+	ManagerBirthDate string `json:"manager_birth_date"`
 
 	SolUsuario string `json:"sol_usuario"`
 	SolClave   string `json:"sol_clave"`
@@ -141,6 +144,8 @@ func (s *CompanyAccessCredentialService) rowFrom(company models.Company, cred *m
 		SupervisorUserID:   company.SupervisorUserID,
 		AssistantUsername:  userUsername(company.Assistant),
 		SupervisorUsername: userUsername(company.Supervisor),
+		ManagerName:        strings.TrimSpace(company.ManagerName),
+		ManagerBirthDate:   formatManagerBirth(company.ManagerBirthDate),
 	}
 	if cred != nil {
 		row.Dig = cred.Dig

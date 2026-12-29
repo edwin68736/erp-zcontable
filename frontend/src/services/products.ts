@@ -3,8 +3,26 @@ import type { ProductCategory } from './productCategories';
 
 export type ProductKind = 'product' | 'service';
 
+/** Catálogo al que pertenece un producto: cada área del estudio tiene el suyo. */
+export type ProductArea = 'contabilidad' | 'administracion';
+
+export const PRODUCT_AREA_LABEL: Record<ProductArea, string> = {
+  contabilidad: 'Contabilidad',
+  administracion: 'Administración',
+};
+
+/** Rutas de las pantallas del catálogo de cada área. */
+export function productPaths(area: ProductArea) {
+  if (area === 'administracion') {
+    const base = '/administracion/productos';
+    return { list: base, create: `${base}/nuevo`, edit: (id: number) => `${base}/${id}/editar` };
+  }
+  return { list: '/products', create: '/products/new', edit: (id: number) => `/products/${id}/edit` };
+}
+
 export type Product = {
   id: number;
+  area?: ProductArea;
   /** codigo_interno del ítem en catálogo Tukifac (alfanumérico); se envía así en emisión. */
   tukifac_item_id?: string | null;
   /** FK remota item_types en Tukifac (si viene del sync sellnow). */
@@ -44,6 +62,8 @@ export type Product = {
 };
 
 export type ProductUpsertInput = {
+  /** Catálogo del producto; solo se usa al crear (no cambia después). */
+  area?: ProductArea;
   product_kind: ProductKind;
   product_category_id?: number | null;
   unit_type_id: string;
@@ -106,6 +126,8 @@ export const productsService = {
     q?: string;
     kind?: string;
     active?: string;
+    /** Catálogo a listar; por defecto, Contabilidad. */
+    area?: ProductArea;
     page: number;
     per_page: number;
   }): Promise<{ items: Product[]; pagination: PaginationMeta }> {
@@ -138,6 +160,12 @@ export const productsService = {
 
   async remove(id: number): Promise<void> {
     await client.delete(`/products/${id}`);
+  },
+
+  /** Copia productos de un catálogo a otro (sin ids, todos los activos del origen). Lo ya copiado se omite. */
+  async copy(from: ProductArea, to: ProductArea, ids?: number[]): Promise<{ copied: number; skipped: number }> {
+    const res = await client.post<{ copied: number; skipped: number }>('/products/copy', { from, to, ids });
+    return { copied: res.data?.copied ?? 0, skipped: res.data?.skipped ?? 0 };
   },
 
   async syncTukifac(): Promise<{ created: number; updated: number }> {

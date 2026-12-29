@@ -1,5 +1,5 @@
 // Package access: rutas del PERSONAL (no del cliente) para gestionar los accesos de los clientes a la app. Cuelgan de
-// /api/client-access/*, protegidas por el JWT del personal y el ÚNICO permiso client_access.manage (lo aplica routes.go;
+// /api/client-access/*, protegidas por el JWT del personal y el ÚNICO permiso estudio.client_access.manage (lo aplica routes.go;
 // este paquete no importa el middleware del ERP). Solo escriben en las tablas client_*.
 //
 // La clave temporal se devuelve UNA sola vez, al crear el acceso o al restablecerlo; en la base solo queda su hash.

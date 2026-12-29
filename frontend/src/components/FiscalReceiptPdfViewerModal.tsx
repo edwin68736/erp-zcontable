@@ -15,6 +15,9 @@ import {
 import type { FirmBranding } from '../pdf/fiscalReceiptPdf';
 import Alert from '../components/ui/Alert';
 import { notify } from '../utils/notify';
+import { useEInvoiceLive } from '../hooks/useEInvoiceLive';
+import { EInvoiceNotReadyError } from '../pdf/einvoicePdf';
+import EInvoiceStatusBar from './EInvoiceStatusBar';
 
 type Props = {
   open: boolean;
@@ -25,7 +28,10 @@ type Props = {
 
 const FiscalReceiptPdfViewerModal = ({ open, receiptId, initialFormat = 'a4', onClose }: Props) => {
   const [format, setFormat] = useState<ReceiptPdfFormat>(initialFormat);
-  const [receipt, setReceipt] = useState<PosSaleDetail | null>(null);
+  const [detail, setReceipt] = useState<PosSaleDetail | null>(null);
+  // Boleta/factura electrónica: el estado (firmando → enviado → aceptado) se sigue solo y el PDF se habilita con el hash.
+  const live = useEInvoiceLive(detail, open);
+  const receipt = live.receipt;
   const [firm, setFirm] = useState<FirmBranding | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingPreview, setLoadingPreview] = useState(false);
@@ -78,8 +84,9 @@ const FiscalReceiptPdfViewerModal = ({ open, receiptId, initialFormat = 'a4', on
       .then((blob) => {
         if (!cancelled) setPreviewBlob(blob);
       })
-      .catch(() => {
-        if (!cancelled) setError('No se pudo generar la vista previa del PDF');
+      .catch((e) => {
+        // Sin hash todavía: la barra de estado ya lo explica y la vista aparece sola al firmarse.
+        if (!cancelled && !(e instanceof EInvoiceNotReadyError)) setError('No se pudo generar la vista previa del PDF');
       })
       .finally(() => {
         if (!cancelled) setLoadingPreview(false);
@@ -172,6 +179,20 @@ const FiscalReceiptPdfViewerModal = ({ open, receiptId, initialFormat = 'a4', on
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+          {receipt && live.electronic ? (
+            <div className="mb-3">
+              <EInvoiceStatusBar
+                receipt={receipt}
+                pdfReady={live.pdfReady}
+                busy={live.busy}
+                hasXml={live.state?.has_xml}
+                hasCdr={live.state?.has_cdr}
+                state={live.state}
+                onRefresh={live.refresh}
+                onRetry={live.retry}
+              />
+            </div>
+          ) : null}
           {error ? (
             <Alert variant="error">{error}</Alert>
           ) : loading || loadingPreview ? (
@@ -194,7 +215,7 @@ const FiscalReceiptPdfViewerModal = ({ open, receiptId, initialFormat = 'a4', on
         <div className="shrink-0 flex flex-wrap gap-2 border-t border-slate-100 bg-slate-50/80 px-4 py-3 sm:px-5">
           <button
             type="button"
-            disabled={busy || !receipt || !firm}
+            disabled={busy || !receipt || !firm || !live.pdfReady}
             onClick={() =>
               void runAction(async () => {
                 if (!receipt || !firm) return;
@@ -208,7 +229,7 @@ const FiscalReceiptPdfViewerModal = ({ open, receiptId, initialFormat = 'a4', on
           </button>
           <button
             type="button"
-            disabled={busy || !previewBlob}
+            disabled={busy || !previewBlob || !live.pdfReady}
             onClick={() => {
               if (!previewBlob || !printFiscalReceiptPdfBlob(previewBlob)) {
                 notify.error('No se pudo abrir la impresión');

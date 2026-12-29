@@ -2,7 +2,7 @@ import client from '../api/client';
 
 /**
  * API del PERSONAL para administrar la app Android de clientes («ZContable Clientes»): /api/client-access/*, protegida por
- * el permiso único `client_access.manage`. Las respuestas vienen como `{ data }` y los errores como `{ code, message }`
+ * el permiso único `estudio.client_access.manage`. Las respuestas vienen como `{ data }` y los errores como `{ code, message }`
  * (ver utils/clientAccess.ts → clientApiErrorMessage). Los tipos reflejan backend/clientapi/access y manage.
  */
 

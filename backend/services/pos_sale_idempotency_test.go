@@ -62,7 +62,7 @@ func seedPosIdemCompany(t *testing.T, db *gorm.DB, ruc string) models.Company {
 
 func seedPosIdemSeries(t *testing.T, db *gorm.DB, sunatCode, series string, active bool) models.FiscalDocumentSeries {
 	t.Helper()
-	s := models.FiscalDocumentSeries{Name: "Serie " + series, SunatCode: sunatCode, Series: series, CurrentNumber: 0, Active: true}
+	s := models.FiscalDocumentSeries{Name: "Serie " + series, SunatCode: sunatCode, Series: series, CurrentNumber: 0, Active: true, Area: "administracion"}
 	if err := db.Create(&s).Error; err != nil {
 		t.Fatalf("seed series: %v", err)
 	}

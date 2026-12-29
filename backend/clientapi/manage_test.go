@@ -51,7 +51,7 @@ func TestPersonal_rutasNuevasExigenSesionDelPersonal(t *testing.T) {
 	}
 }
 
-// RegisterStaffRoutes monta las rutas nuevas, y routes.go las cuelga del grupo protegido por client_access.manage.
+// RegisterStaffRoutes monta las rutas nuevas, y routes.go las cuelga del grupo protegido por estudio.client_access.manage.
 func TestPersonal_registerStaffRoutesYPermisoEnRoutesGo(t *testing.T) {
 	e := newEnv(t)
 	cfg := &config.Config{ClientJWTSecret: testSecret, JWTSecret: "otro-secreto-del-personal-distinto", StoragePath: t.TempDir()}
@@ -83,7 +83,7 @@ func TestPersonal_registerStaffRoutesYPermisoEnRoutesGo(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(src), `clientapi.RegisterStaffRoutes(api.Group("/client-access", middleware.RequirePermission(rbac.ClientAccessManage))`) {
-		t.Errorf("routes.go debe proteger /client-access con client_access.manage")
+		t.Errorf("routes.go debe proteger /client-access con estudio.client_access.manage")
 	}
 }
 

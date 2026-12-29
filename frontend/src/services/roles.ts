@@ -7,6 +7,8 @@ export type RoleRow = {
   description?: string;
   is_system: boolean;
   is_default?: boolean;
+  /** Área del rol (contabilidad | administracion | estudio); «todas» = Super usuario. */
+  area?: string;
   user_count?: number;
   permission_count?: number;
   permissions?: { id: number; code: string }[];
@@ -34,6 +36,8 @@ export type RoleCreateInput = {
   description?: string;
   /** Opcional; si se omite, el servidor genera un identificador interno. */
   code?: string;
+  /** Área del rol: un rol pertenece a una sola área. */
+  area: string;
 };
 
 export type RoleUpdateInput = {
@@ -76,13 +80,13 @@ export const rolesService = {
     return res.data.data as RoleRow;
   },
 
-  async clone(id: number, input: { name: string; description?: string }): Promise<RoleRow> {
+  async clone(id: number, input: { name: string; description?: string; area?: string }): Promise<RoleRow> {
     const res = await client.post<{ success: boolean; data: RoleRow }>(`/roles/${id}/clone`, input);
     return res.data.data as RoleRow;
   },
 
-  async catalog(): Promise<ModuleRow[]> {
-    const res = await client.get<{ success: boolean; data: ModuleRow[] }>('/permissions/catalog');
+  async catalog(area?: string): Promise<ModuleRow[]> {
+    const res = await client.get<{ success: boolean; data: ModuleRow[] }>('/permissions/catalog', { params: area ? { area } : undefined });
     return res.data.data ?? [];
   },
 

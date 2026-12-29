@@ -5,15 +5,17 @@ import {
   type FiscalSeriesItem,
 } from '../services/fiscalDocumentSeries';
 import { auth } from '../services/auth';
-import { P } from '../rbac/codes';
+import { permAreaOf, seriesPerms } from '../rbac/areaPermissions';
 import PageHeading from '../components/ui/PageHeading';
 import Button from '../components/ui/Button';
 import { notify } from '../utils/notify';
+import { clearTukifacSeriesSessionCache } from '../constants/tukifacSeriesSessionKeys';
 
 const SUNAT_LABELS: Record<string, string> = {
   '00': 'Nota de venta (no SUNAT)',
   '01': 'Factura',
   '03': 'Boleta',
+  '07': 'Nota de crédito',
 };
 
 const emptyForm = (): FiscalSeriesInput => ({
@@ -23,11 +25,22 @@ const emptyForm = (): FiscalSeriesInput => ({
   current_number: 0,
   active: true,
   description: '',
+  area: 'contabilidad',
+  is_default: false,
+  sends_to_sunat: false,
 });
 
+const AREA_LABELS: Record<string, string> = {
+  contabilidad: 'Contabilidad',
+  administracion: 'Administración',
+};
+
 const FiscalDocumentSeries = () => {
-  const canView = auth.hasPermission(P.fiscalSeriesView);
-  const canManage = auth.hasPermission(P.fiscalSeriesManage);
+  // Cada área tiene sus propios permisos de series: se ve y se gestiona solo lo de las áreas permitidas.
+  const canManageArea = (a?: string) => auth.hasPermission(seriesPerms(permAreaOf(a)).manage);
+  const manageableAreas = (['contabilidad', 'administracion'] as const).filter((a) => canManageArea(a));
+  const canView = auth.hasAnyPermission(seriesPerms('contabilidad').view, seriesPerms('administracion').view);
+  const canManage = manageableAreas.length > 0;
   const [list, setList] = useState<FiscalSeriesItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
@@ -67,7 +80,7 @@ const FiscalDocumentSeries = () => {
 
   const openCreate = () => {
     setEditing(null);
-    setForm(emptyForm());
+    setForm({ ...emptyForm(), area: manageableAreas[0] ?? 'contabilidad' });
     setModalOpen(true);
     setError('');
   };
@@ -81,6 +94,9 @@ const FiscalDocumentSeries = () => {
       current_number: row.current_number,
       active: row.active,
       description: row.description ?? '',
+      area: row.area ?? 'contabilidad',
+      is_default: row.is_default ?? false,
+      sends_to_sunat: row.sends_to_sunat ?? false,
     });
     setModalOpen(true);
     setError('');
@@ -99,7 +115,7 @@ const FiscalDocumentSeries = () => {
   }, [list, form.series, form.sunat_code, editing]);
 
   const submit = async () => {
-    if (!canManage) return;
+    if (!canManageArea(form.area) || (editing && !canManageArea(editing.area))) return;
     if (duplicateInForm) {
       setError(`Ya existe la serie ${form.series.trim().toUpperCase()} para este tipo de comprobante.`);
       return;
@@ -113,6 +129,7 @@ const FiscalDocumentSeries = () => {
         await fiscalDocumentSeriesService.create(form);
       }
       setModalOpen(false);
+      clearTukifacSeriesSessionCache();
       await load();
       notify.success('Serie guardada');
     } catch (e: unknown) {
@@ -127,9 +144,10 @@ const FiscalDocumentSeries = () => {
   };
 
   const toggleActive = async (row: FiscalSeriesItem) => {
-    if (!canManage) return;
+    if (!canManageArea(row.area)) return;
     try {
       await fiscalDocumentSeriesService.update(row.id, { active: !row.active });
+      clearTukifacSeriesSessionCache();
       void notify.success(row.active ? 'Serie desactivada' : 'Serie activada');
       await load();
     } catch (e) {
@@ -174,8 +192,10 @@ const FiscalDocumentSeries = () => {
               <tr>
                 <th className="text-left px-4 py-3">Tipo</th>
                 <th className="text-left px-4 py-3">SUNAT</th>
+                <th className="text-left px-4 py-3">Área</th>
                 <th className="text-left px-4 py-3">Serie</th>
-                <th className="text-right px-4 py-3">Último nº</th>
+                <th className="text-center px-4 py-3">Envío</th>
+                <th className="text-right px-4 py-3 whitespace-nowrap">Último nº</th>
                 <th className="text-right px-4 py-3">Próximo</th>
                 <th className="text-center px-4 py-3">Estado</th>
                 <th className="text-right px-4 py-3">Acciones</th>
@@ -186,7 +206,24 @@ const FiscalDocumentSeries = () => {
                 <tr key={r.id} className={!r.active ? 'opacity-60' : undefined}>
                   <td className="px-4 py-3 font-medium">{r.name}</td>
                   <td className="px-4 py-3 font-mono text-xs">{SUNAT_LABELS[r.sunat_code] ?? r.sunat_code}</td>
-                  <td className="px-4 py-3 font-mono">{r.series}</td>
+                  <td className="px-4 py-3 text-xs">{AREA_LABELS[r.area ?? 'contabilidad']}</td>
+                  <td className="px-4 py-3 font-mono">
+                    {r.series}
+                    {r.is_default ? (
+                      <span className="ml-2 whitespace-nowrap rounded-full border border-primary-200 bg-primary-50 px-2 py-0.5 text-[10px] font-sans text-primary-800">
+                        Por defecto
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="px-4 py-3 text-center text-xs">
+                    {r.sunat_code === '00' ? (
+                      <span className="text-slate-400">Interna</span>
+                    ) : r.sends_to_sunat ? (
+                      <span className="font-medium text-emerald-700">A SUNAT</span>
+                    ) : (
+                      <span className="text-slate-500">Interna</span>
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-right tabular-nums">{r.current_number}</td>
                   <td className="px-4 py-3 text-right font-mono text-xs text-primary-700">{r.next_number}</td>
                   <td className="px-4 py-3 text-center">
@@ -199,7 +236,7 @@ const FiscalDocumentSeries = () => {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right space-x-2">
-                    {canManage ? (
+                    {canManageArea(r.area) ? (
                       <>
                         <button type="button" className="text-primary-700 text-xs font-medium" onClick={() => openEdit(r)}>
                           Editar
@@ -250,6 +287,21 @@ const FiscalDocumentSeries = () => {
                   <option value="00">00 — Nota de venta</option>
                   <option value="03">03 — Boleta</option>
                   <option value="01">01 — Factura</option>
+                  <option value="07">07 — Nota de crédito (BC01 boletas · FC01 facturas)</option>
+                </select>
+              </label>
+              <label className="block text-sm">
+                <span className="text-slate-700">Área</span>
+                <select
+                  className="mt-1 w-full border rounded-lg px-3 py-2"
+                  value={form.area ?? 'contabilidad'}
+                  onChange={(e) => setForm((f) => ({ ...f, area: e.target.value as 'contabilidad' | 'administracion' }))}
+                >
+                  {manageableAreas.map((a) => (
+                    <option key={a} value={a}>
+                      {AREA_LABELS[a]}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label className="block text-sm">
@@ -271,6 +323,7 @@ const FiscalDocumentSeries = () => {
               </label>
               <label className="block text-sm">
                 <span className="text-slate-700">Número actual (último emitido)</span>
+                {/* Subirlo es libre; bajarlo solo hasta el último realmente emitido (lo valida el servidor). */}
                 <input
                   type="number"
                   min={0}
@@ -278,6 +331,33 @@ const FiscalDocumentSeries = () => {
                   value={form.current_number ?? 0}
                   onChange={(e) => setForm((f) => ({ ...f, current_number: Number(e.target.value) }))}
                 />
+              </label>
+              {form.sunat_code !== '00' ? (
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={form.sends_to_sunat ?? false}
+                    onChange={(e) => setForm((f) => ({ ...f, sends_to_sunat: e.target.checked }))}
+                  />
+                  <span>
+                    Enviar a SUNAT (comprobante electrónico)
+                    <span className="block text-xs text-slate-500">
+                      Debe ser una serie autorizada en SUNAT: F… para facturas y B… para boletas, 4 caracteres. Una serie
+                      que ya emitió comprobantes internos no se puede pasar a SUNAT: cree una nueva.
+                    </span>
+                  </span>
+                </label>
+              ) : (
+                <p className="text-xs text-slate-500">Las notas de venta son internas: nunca se envían a SUNAT.</p>
+              )}
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.is_default ?? false}
+                  onChange={(e) => setForm((f) => ({ ...f, is_default: e.target.checked }))}
+                />
+                Serie por defecto de su área y tipo
               </label>
               <label className="flex items-center gap-2 text-sm">
                 <input

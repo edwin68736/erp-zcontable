@@ -6,6 +6,7 @@ import (
 	"miappfiber/controllers"
 	"miappfiber/database"
 	"miappfiber/middleware"
+	"miappfiber/models"
 	"miappfiber/rbac"
 	"miappfiber/services"
 
@@ -24,6 +25,7 @@ func Setup(app *fiber.App) {
 	activityRuleCtrl := controllers.NewActivityRuleController()
 	fiscalReceiptCtrl := controllers.NewFiscalReceiptController()
 	fiscalSeriesCtrl := controllers.NewFiscalDocumentSeriesController()
+	einvoiceCtrl := controllers.NewEInvoiceController()
 	posSaleCtrl := controllers.NewPosSaleController()
 	userCtrl := controllers.NewUserController()
 	roleCtrl := controllers.NewRoleController()
@@ -38,6 +40,9 @@ func Setup(app *fiber.App) {
 	calendarCtrl := controllers.NewFinanceCalendarController()
 	activityTplCtrl := controllers.NewActivityTemplateController()
 	credCtrl := controllers.NewCompanyAccessCredentialController()
+	adminCtrl := controllers.NewAdminController()
+	birthdayCardCtrl := controllers.NewBirthdayCardController()
+	bookCtrl := controllers.NewBookController()
 	sireCtrl := controllers.NewSireController()
 	sireCpeCtrl := controllers.NewSireCpeController()
 	buzonCtrl := controllers.NewSunatBuzonController()
@@ -104,6 +109,10 @@ func Setup(app *fiber.App) {
 	api.Get("/firm-config", middleware.RequirePermission(rbac.SettingsFirmView), configCtrl.FirmConfigAPI)
 	api.Get("/firm-config/branding", middleware.RequirePermission(rbac.SettingsFirmBrandingView), configCtrl.FirmBrandingAPI)
 	api.Put("/firm-config", middleware.RequirePermission(rbac.SettingsFirmUpdate), configCtrl.UpdateFirmConfigAPI)
+	// Tarjeta de cumpleaños: diseño global (se edita desde Ajustes; la lee Administración → Cumpleaños).
+	api.Get("/settings/birthday-card", middleware.RequirePermission(rbac.SettingsFirmView), birthdayCardCtrl.GetAPI)
+	api.Put("/settings/birthday-card", middleware.RequirePermission(rbac.SettingsFirmUpdate), birthdayCardCtrl.SaveAPI)
+	api.Post("/settings/birthday-card/background", middleware.RequirePermission(rbac.SettingsFirmUploadLogo), birthdayCardCtrl.UploadBackgroundAPI)
 	api.Post("/firm-config/logo", middleware.RequirePermission(rbac.SettingsFirmUploadLogo), configCtrl.UploadFirmLogoAPI)
 	api.Post("/firm-config/statement-bank-logo", middleware.RequirePermission(rbac.SettingsFirmUploadBankLogo), configCtrl.UploadStatementBankLogoAPI)
 	api.Post("/firm-config/statement-payment-qr", middleware.RequirePermission(rbac.SettingsFirmUploadPaymentQR), configCtrl.UploadStatementPaymentQrAPI)
@@ -151,11 +160,11 @@ func Setup(app *fiber.App) {
 	api.Delete("/documents/:id", middleware.RequirePermission(rbac.DocumentsDelete), documentCtrl.DeleteAPI)
 
 	// Payments
-	api.Get("/payments", middleware.RequirePermission(rbac.PaymentsView), paymentCtrl.ListAPI)
+	api.Get("/payments", middleware.RequireAreaPermission(middleware.AreaQuery(areaConta), permContaOnlyPaymentsView), paymentCtrl.ListAPI)
 	// Fase 7 (docs/diseno-fase7-paso2-ui-reportes-2026-09-15.md D.1): vía de auditoría de anulados,
 	// registrada ANTES de "/payments/:id" para que el router nunca confunda el literal "voided" con
 	// un :id. Permiso dedicado, separado de PaymentsView/PaymentsDelete (decisión J.2).
-	api.Get("/payments/voided", middleware.RequirePermission(rbac.PaymentsViewVoided), paymentCtrl.ListVoidedAPI)
+	api.Get("/payments/voided", middleware.RequireAreaPermission(middleware.AreaQuery(areaConta), permContaOnlyVoidedView), paymentCtrl.ListVoidedAPI)
 	api.Get("/payments/:id", middleware.RequirePermission(rbac.PaymentsView), paymentCtrl.GetAPI)
 	api.Post("/payments", middleware.RequirePermission(rbac.PaymentsCreate), paymentCtrl.CreateAPI)
 	api.Post("/payments/:id/issue-comprobante", middleware.RequirePermission(rbac.PaymentsIssueComprobante), paymentCtrl.IssueComprobanteAPI)
@@ -167,6 +176,8 @@ func Setup(app *fiber.App) {
 
 	// Users API
 	api.Get("/users", middleware.RequirePermission(rbac.UsersView), userCtrl.ListAPI)
+	// Directorio mínimo (nombre, usuario, roles, permisos) para asignar personas desde Contabilidad sin entrar a Usuarios (Estudio).
+	api.Get("/users/directory", middleware.RequirePermission(rbac.UsersView, rbac.AccessStudio, rbac.SupervisorsControlsUpdate, rbac.SupervisorsLiquidationsUpdate, rbac.SupervisorsDeclarationsUpdate), userCtrl.DirectoryAPI)
 	api.Get("/users/:id", middleware.RequirePermission(rbac.UsersView), userCtrl.GetAPI)
 	api.Post("/users", middleware.RequirePermission(rbac.UsersCreate), middleware.RequireRecentAuth(), userCtrl.CreateAPI)
 	api.Put("/users/:id", middleware.RequirePermission(rbac.UsersUpdate), middleware.RequireRecentAuth(), userCtrl.UpdateAPI)
@@ -178,46 +189,57 @@ func Setup(app *fiber.App) {
 	api.Get("/reports/debts", middleware.RequirePermission(rbac.ReportsFinancialView), reportCtrl.DebtsReportAPI)
 
 	// Series y comprobantes fiscales (local)
-	api.Get("/fiscal-document-series", middleware.RequirePermission(rbac.FiscalSeriesView), fiscalSeriesCtrl.ListAPI)
-	api.Get("/fiscal-document-series/:id", middleware.RequirePermission(rbac.FiscalSeriesView), fiscalSeriesCtrl.GetAPI)
-	api.Post("/fiscal-document-series", middleware.RequirePermission(rbac.FiscalSeriesManage), fiscalSeriesCtrl.CreateAPI)
-	api.Put("/fiscal-document-series/:id", middleware.RequirePermission(rbac.FiscalSeriesManage), fiscalSeriesCtrl.UpdateAPI)
-	api.Get("/document/series", middleware.RequirePermission(rbac.FiscalSeriesView), fiscalSeriesCtrl.ListAPI)
-	api.Get("/sale-note/series", middleware.RequirePermission(rbac.FiscalSeriesView), fiscalSeriesCtrl.ListAPI)
+	api.Get("/fiscal-document-series", middleware.RequireAreaPermission(middleware.AreaQuery(""), permSeriesView), fiscalSeriesCtrl.ListAPI)
+	api.Get("/fiscal-document-series/:id", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.FiscalDocumentSeries{}), permSeriesView), fiscalSeriesCtrl.GetAPI)
+	api.Post("/fiscal-document-series", middleware.RequireAreaPermission(middleware.AreaBody(areaConta), permSeriesManage), fiscalSeriesCtrl.CreateAPI)
+	api.Put("/fiscal-document-series/:id", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.FiscalDocumentSeries{}), permSeriesManage), middleware.RequireAreaPermission(middleware.AreaBody(""), permSeriesManage), fiscalSeriesCtrl.UpdateAPI)
+	api.Get("/document/series", middleware.RequireAreaPermission(middleware.AreaQuery(""), permSeriesView), fiscalSeriesCtrl.ListAPI)
+	api.Get("/sale-note/series", middleware.RequireAreaPermission(middleware.AreaQuery(""), permSeriesView), fiscalSeriesCtrl.ListAPI)
 
-	api.Get("/fiscal-receipts", middleware.RequirePermission(rbac.FiscalReceiptsList), fiscalReceiptCtrl.ListFiscalReceiptsAPI)
-	api.Get("/fiscal-receipts/:id", middleware.RequirePermission(rbac.FiscalReceiptsList), fiscalReceiptCtrl.GetAPI)
-	api.Get("/tukifac/fiscal-receipts", middleware.RequirePermission(rbac.FiscalReceiptsList), fiscalReceiptCtrl.ListFiscalReceiptsAPI)
-	api.Get("/tukifac/fiscal-receipts/:id", middleware.RequirePermission(rbac.FiscalReceiptsList), fiscalReceiptCtrl.GetAPI)
-	api.Post("/fiscal-receipts/:id/create-payment", middleware.RequirePermission(rbac.FiscalReceiptsCreatePayment), fiscalReceiptCtrl.CreatePaymentFromReceiptAPI)
-	api.Post("/tukifac/fiscal-receipts/:id/create-payment", middleware.RequirePermission(rbac.FiscalReceiptsCreatePayment), fiscalReceiptCtrl.CreatePaymentFromReceiptAPI)
-	api.Post("/fiscal-receipts/:id/link-payment", middleware.RequirePermission(rbac.FiscalReceiptsLinkPayment), fiscalReceiptCtrl.LinkReceiptAPI)
-	api.Post("/tukifac/fiscal-receipts/:id/link-payment", middleware.RequirePermission(rbac.FiscalReceiptsLinkPayment), fiscalReceiptCtrl.LinkReceiptAPI)
-	api.Patch("/fiscal-receipts/:id/tax-settlement", middleware.RequirePermission(rbac.FiscalReceiptsPatchTax), fiscalReceiptCtrl.PatchReceiptTaxSettlementAPI)
-	api.Patch("/tukifac/fiscal-receipts/:id/tax-settlement", middleware.RequirePermission(rbac.FiscalReceiptsPatchTax), fiscalReceiptCtrl.PatchReceiptTaxSettlementAPI)
-	api.Post("/fiscal-receipts/:id/discard", middleware.RequirePermission(rbac.FiscalReceiptsDiscard), fiscalReceiptCtrl.DiscardReceiptAPI)
-	api.Post("/tukifac/fiscal-receipts/:id/discard", middleware.RequirePermission(rbac.FiscalReceiptsDiscard), fiscalReceiptCtrl.DiscardReceiptAPI)
+	// Facturación electrónica (boletas y facturas a SUNAT por el facturador). Los secretos solo se escriben.
+	api.Get("/einvoice/settings", middleware.RequirePermission(rbac.SettingsFirmView), einvoiceCtrl.GetSettingsAPI)
+	api.Put("/einvoice/settings", middleware.RequirePermission(rbac.SettingsFirmUpdate), middleware.RequireRecentAuth(), einvoiceCtrl.UpdateSettingsAPI)
+	api.Post("/einvoice/connect", middleware.RequirePermission(rbac.SettingsFirmUpdate), middleware.RequireRecentAuth(), einvoiceCtrl.ConnectAPI)
+	api.Post("/einvoice/settings/test", middleware.RequirePermission(rbac.SettingsFirmUpdate), middleware.RequireRecentAuth(), einvoiceCtrl.TestSettingsAPI)
+	api.Get("/fiscal-receipts/credit-note-reasons", middleware.RequireAreaPermission(middleware.AreaFixed(""), permReceiptAnnul), einvoiceCtrl.CreditNoteReasonsAPI)
+	api.Post("/fiscal-receipts/:id/credit-note", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permReceiptAnnul), middleware.RequireRecentAuth(), einvoiceCtrl.CreditNoteAPI)
+	api.Get("/fiscal-receipts/:id/einvoice", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permReceiptView), einvoiceCtrl.StatusAPI)
+	api.Get("/fiscal-receipts/:id/einvoice/files/:kind", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permReceiptView), einvoiceCtrl.FileAPI)
+	api.Post("/fiscal-receipts/:id/einvoice/retry", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permReceiptRetry), einvoiceCtrl.RetryAPI)
+	api.Get("/fiscal-receipts", middleware.RequireAreaPermission(middleware.AreaQuery(areaConta), permReceiptView), fiscalReceiptCtrl.ListFiscalReceiptsAPI)
+	api.Get("/fiscal-receipts/:id", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permReceiptView), fiscalReceiptCtrl.GetAPI)
+	api.Get("/tukifac/fiscal-receipts", middleware.RequireAreaPermission(middleware.AreaQuery(areaConta), permReceiptView), fiscalReceiptCtrl.ListFiscalReceiptsAPI)
+	api.Get("/tukifac/fiscal-receipts/:id", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permReceiptView), fiscalReceiptCtrl.GetAPI)
+	api.Post("/fiscal-receipts/:id/create-payment", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permContaOnlyCreatePayment), fiscalReceiptCtrl.CreatePaymentFromReceiptAPI)
+	api.Post("/tukifac/fiscal-receipts/:id/create-payment", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permContaOnlyCreatePayment), fiscalReceiptCtrl.CreatePaymentFromReceiptAPI)
+	api.Post("/fiscal-receipts/:id/link-payment", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permContaOnlyLinkPayment), fiscalReceiptCtrl.LinkReceiptAPI)
+	api.Post("/tukifac/fiscal-receipts/:id/link-payment", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permContaOnlyLinkPayment), fiscalReceiptCtrl.LinkReceiptAPI)
+	api.Patch("/fiscal-receipts/:id/tax-settlement", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permContaOnlyPatchTax), fiscalReceiptCtrl.PatchReceiptTaxSettlementAPI)
+	api.Patch("/tukifac/fiscal-receipts/:id/tax-settlement", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permContaOnlyPatchTax), fiscalReceiptCtrl.PatchReceiptTaxSettlementAPI)
+	api.Post("/fiscal-receipts/:id/discard", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permContaOnlyDiscard), fiscalReceiptCtrl.DiscardReceiptAPI)
+	api.Post("/tukifac/fiscal-receipts/:id/discard", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permContaOnlyDiscard), fiscalReceiptCtrl.DiscardReceiptAPI)
 
 	// Venta rápida / POS
-	api.Post("/pos/sales", middleware.RequirePermission(rbac.SalesEmit), posSaleCtrl.IssueAPI)
-	api.Post("/pos/upload-payment-proof", middleware.RequirePermission(rbac.SalesEmit), posSaleCtrl.UploadPaymentProofAPI)
-	api.Get("/pos/sales", middleware.RequirePermission(rbac.SalesHistory), posSaleCtrl.ListAPI)
-	api.Get("/pos/sales/:id", middleware.RequirePermission(rbac.SalesHistory), posSaleCtrl.GetAPI)
-	api.Get("/pos/companies", middleware.RequirePermission(rbac.SalesCompaniesPick), posSaleCtrl.ListCompaniesAPI)
-	api.Post("/pos/companies", middleware.RequirePermission(rbac.SalesCompaniesPick), posSaleCtrl.CreateQuickCompanyAPI)
-	api.Post("/pos/companies/validate-ruc", middleware.RequirePermission(rbac.SalesCompaniesPick), companyCtrl.ValidateRUCAPI)
-	api.Post("/pos/companies/validate-dni", middleware.RequirePermission(rbac.SalesCompaniesPick), companyCtrl.ValidateDNIAPI)
-	api.Get("/pos/products", middleware.RequirePermission(rbac.SalesCatalogPick), posSaleCtrl.ListProductsAPI)
-	api.Get("/pos/document-series", middleware.RequirePermission(rbac.SalesEmit), fiscalSeriesCtrl.ListAPI)
+	api.Post("/pos/sales", middleware.RequireAreaPermission(middleware.AreaBody(areaAdmin), permSalesEmit), posSaleCtrl.IssueAPI)
+	api.Post("/pos/upload-payment-proof", middleware.RequireAreaPermission(middleware.AreaFixed(""), permSalesEmit), posSaleCtrl.UploadPaymentProofAPI)
+	api.Get("/pos/sales", middleware.RequireAreaPermission(middleware.AreaQuery(areaAdmin), permSalesHistory), posSaleCtrl.ListAPI)
+	api.Get("/pos/sales/:id", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.TukifacFiscalReceipt{}), permSalesHistory), posSaleCtrl.GetAPI)
+	api.Get("/pos/companies", middleware.RequireAreaPermission(middleware.AreaFixed(""), permSalesCompaniesPick), posSaleCtrl.ListCompaniesAPI)
+	api.Post("/pos/companies", middleware.RequireAreaPermission(middleware.AreaFixed(""), permSalesCompaniesPick), posSaleCtrl.CreateQuickCompanyAPI)
+	api.Post("/pos/companies/validate-ruc", middleware.RequireAreaPermission(middleware.AreaFixed(""), permSalesCompaniesPick), companyCtrl.ValidateRUCAPI)
+	api.Post("/pos/companies/validate-dni", middleware.RequireAreaPermission(middleware.AreaFixed(""), permSalesCompaniesPick), companyCtrl.ValidateDNIAPI)
+	api.Get("/pos/products", middleware.RequireAreaPermission(middleware.AreaQuery(areaAdmin), permSalesCatalogPick), posSaleCtrl.ListProductsAPI)
+	api.Get("/pos/document-series", middleware.RequireAreaPermission(middleware.AreaQuery(""), permSeriesForSelling), fiscalSeriesCtrl.ListAPI)
 
 	// Productos y servicios
-	api.Get("/products", middleware.RequirePermission(rbac.ProductsView), productCtrl.ListAPI)
-	api.Get("/products/:id", middleware.RequirePermission(rbac.ProductsView), productCtrl.GetAPI)
-	api.Post("/products", middleware.RequirePermission(rbac.ProductsCreate), productCtrl.CreateAPI)
-	api.Put("/products/:id", middleware.RequirePermission(rbac.ProductsUpdate), productCtrl.UpdateAPI)
-	api.Delete("/products/:id", middleware.RequirePermission(rbac.ProductsDelete), productCtrl.DeleteAPI)
-	api.Get("/product-categories", middleware.RequirePermission(rbac.ProductCategoriesView), productCatCtrl.ListAPI)
-	api.Post("/product-categories", middleware.RequirePermission(rbac.ProductCategoriesCreate), productCatCtrl.CreateAPI)
+	api.Get("/products", middleware.RequireAreaPermission(middleware.AreaQuery(areaConta), permProductsView), productCtrl.ListAPI)
+	api.Get("/products/:id", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.Product{}), permProductsView), productCtrl.GetAPI)
+	api.Post("/products", middleware.RequireAreaPermission(middleware.AreaBody(areaConta), permProductsCreate), productCtrl.CreateAPI)
+	api.Put("/products/:id", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.Product{}), permProductsUpdate), productCtrl.UpdateAPI)
+	api.Delete("/products/:id", middleware.RequireAreaPermission(middleware.AreaOfRow(&models.Product{}), permProductsDelete), productCtrl.DeleteAPI)
+	api.Post("/products/copy", middleware.RequireProductCopyPermission(permProductsView, permProductsCreate), productCtrl.CopyAPI)
+	api.Get("/product-categories", middleware.RequireAreaPermission(middleware.AreaQuery(areaConta), permCategoriesView), productCatCtrl.ListAPI)
+	api.Post("/product-categories", middleware.RequireAreaPermission(middleware.AreaBody(areaConta), permCategoriesCreate), productCatCtrl.CreateAPI)
 
 	// Planes y liquidación
 	api.Get("/plan-categories", middleware.RequirePermission(rbac.PlanCategoriesView), planCatCtrl.ListAPI)
@@ -373,9 +395,11 @@ func Setup(app *fiber.App) {
 
 	// Calendario contable global (lectura: cualquier usuario autenticado; gestión: finance.calendar_manage)
 	cal := api.Group("/finance/calendar")
-	cal.Get("/", calendarCtrl.ListAPI)
-	cal.Get("/activities/:activityId/compliance", calendarCtrl.ComplianceAPI)
-	cal.Get("/:periodYm", calendarCtrl.GetAPI)
+	// Lectura: el calendario es de Contabilidad (lo leen quienes lo ven o trabajan los controles).
+	calRead := middleware.RequirePermission(rbac.FinanceCalendarView, rbac.SupervisorsControlsView, rbac.SupervisorsDashboardView, rbac.SupervisorsPeriodsView)
+	cal.Get("/", calRead, calendarCtrl.ListAPI)
+	cal.Get("/activities/:activityId/compliance", calRead, calendarCtrl.ComplianceAPI)
+	cal.Get("/:periodYm", calRead, calendarCtrl.GetAPI)
 	cal.Post("/duplicate", middleware.RequirePermission(rbac.FinanceCalendarManage), calendarCtrl.DuplicateAPI)
 	cal.Post("/", middleware.RequirePermission(rbac.FinanceCalendarManage), calendarCtrl.CreateAPI)
 	cal.Put("/months/:id", middleware.RequirePermission(rbac.FinanceCalendarManage), calendarCtrl.UpdateAPI)
@@ -388,17 +412,47 @@ func Setup(app *fiber.App) {
 	cal.Put("/activities/:id", middleware.RequirePermission(rbac.FinanceCalendarManage), calendarCtrl.UpdateActivityAPI)
 	cal.Delete("/activities/:id", middleware.RequirePermission(rbac.FinanceCalendarManage), calendarCtrl.DeleteActivityAPI)
 
-	// Claves de acceso por empresa (lectura: autenticado; edición/import: permisos finance.company_credentials_*)
+	// Claves de acceso por empresa (lectura: ver claves o actualizar gerente; edición/import: permisos de claves)
 	creds := api.Group("/finance/company-credentials")
-	creds.Get("/", credCtrl.ListAPI)
-	creds.Get("/filter-facets", credCtrl.FilterFacetsAPI)
-	creds.Get("/:companyId", credCtrl.GetAPI)
+	credRead := middleware.RequirePermission(rbac.CompanyCredentialsView, rbac.CompaniesManagerUpdate)
+	creds.Get("/", credRead, credCtrl.ListAPI)
+	creds.Get("/filter-facets", credRead, credCtrl.FilterFacetsAPI)
+	creds.Get("/:companyId", credRead, credCtrl.GetAPI)
 	creds.Post("/:companyId/sunat-access", middleware.RequirePermission(rbac.CompanyCredentialsView), credCtrl.SunatAccessAPI)
 	creds.Post("/:companyId/validate-sol", middleware.RequirePermission(rbac.CompanyCredentialsView), credCtrl.ValidateSolAPI)
 	creds.Post("/:companyId/sunat-api-credentials", middleware.RequirePermission(rbac.CompanyCredentialsSireEdit), credCtrl.GenerateApiCredentialsAPI)
 	creds.Get("/import/template", middleware.RequirePermission(rbac.CompanyCredentialsImport), credCtrl.ImportTemplateAPI)
 	creds.Post("/import", middleware.RequirePermission(rbac.CompanyCredentialsImport), credCtrl.ImportAPI)
 	creds.Put("/:companyId", middleware.RequirePermission(rbac.CompanyCredentialsManage), credCtrl.UpdateAPI)
+	// Gerente y fecha de nacimiento (Asistente → Empresas); alimenta el control de cumpleaños de Administración.
+	creds.Put("/:companyId/manager", middleware.RequirePermission(rbac.CompaniesManagerUpdate), credCtrl.UpdateManagerAPI)
+
+	// Área Administración: control de cumpleaños de gerentes y calendario propio (independiente del contable).
+	adm := api.Group("/admin")
+	adm.Get("/birthdays", middleware.RequirePermission(rbac.AdminBirthdaysView), adminCtrl.BirthdaysAPI)
+	adm.Get("/birthday-card", middleware.RequirePermission(rbac.AdminBirthdaysView), birthdayCardCtrl.GetAPI)
+	adm.Get("/calendar/events", middleware.RequirePermission(rbac.AdminCalendarView), adminCtrl.ListEventsAPI)
+	adm.Post("/calendar/events", middleware.RequirePermission(rbac.AdminCalendarManage), adminCtrl.CreateEventAPI)
+	adm.Put("/calendar/events/:id", middleware.RequirePermission(rbac.AdminCalendarManage), adminCtrl.UpdateEventAPI)
+	adm.Delete("/calendar/events/:id", middleware.RequirePermission(rbac.AdminCalendarManage), adminCtrl.DeleteEventAPI)
+	// Archivos contables: libros de las empresas, entregas y devoluciones. Las rutas fijas van antes que /:id.
+	adm.Get("/book-types", middleware.RequirePermission(rbac.BooksView), bookCtrl.ListTypesAPI)
+	adm.Post("/book-types", middleware.RequirePermission(rbac.BooksCatalog), bookCtrl.CreateTypeAPI)
+	adm.Put("/book-types/:id", middleware.RequirePermission(rbac.BooksCatalog), bookCtrl.UpdateTypeAPI)
+	adm.Get("/book-companies", middleware.RequirePermission(rbac.BooksView), bookCtrl.CompaniesAPI)
+	adm.Get("/book-firm", middleware.RequirePermission(rbac.BooksView), bookCtrl.FirmAPI)
+	adm.Get("/books", middleware.RequirePermission(rbac.BooksView), bookCtrl.ListBooksAPI)
+	adm.Get("/books/custody", middleware.RequirePermission(rbac.BooksView), bookCtrl.InCustodyAPI)
+	adm.Get("/books/by-code/:code", middleware.RequirePermission(rbac.BooksView), bookCtrl.GetByCodeAPI)
+	adm.Post("/books", middleware.RequirePermission(rbac.BooksManage), bookCtrl.CreateBookAPI)
+	adm.Get("/books/:id", middleware.RequirePermission(rbac.BooksView), bookCtrl.GetBookAPI)
+	adm.Put("/books/:id", middleware.RequirePermission(rbac.BooksManage), bookCtrl.UpdateBookAPI)
+	adm.Post("/books/:id/status", middleware.RequirePermission(rbac.BooksManage), bookCtrl.BookStatusAPI)
+	adm.Get("/book-loans", middleware.RequirePermission(rbac.BooksView), bookCtrl.ListLoansAPI)
+	adm.Post("/book-loans", middleware.RequirePermission(rbac.BooksLoan), bookCtrl.CreateLoanAPI)
+	adm.Get("/book-loans/:id", middleware.RequirePermission(rbac.BooksView), bookCtrl.GetLoanAPI)
+	adm.Post("/book-loans/:id/return", middleware.RequirePermission(rbac.BooksLoan), bookCtrl.ReturnLoanAPI)
+	adm.Post("/book-loans/:id/void", middleware.RequirePermission(rbac.BooksLoan), bookCtrl.VoidLoanAPI)
 
 	// Herramientas → SIRE: consulta y descarga del RVIE/RCE de cada empresa con sus credenciales de API (solo lectura).
 	sire := api.Group("/tools/sire", middleware.RequirePermission(rbac.CompanyCredentialsView))
@@ -500,7 +554,7 @@ func Setup(app *fiber.App) {
 	api.Get("/finance/sunat-official-due-dates", middleware.RequirePermission(rbac.FinanceSunatDueDatesView), sunatOfficialDueDateCtrl.ListAPI)
 	api.Put("/finance/sunat-official-due-dates", middleware.RequirePermission(rbac.FinanceSunatDueDatesManage), sunatOfficialDueDateCtrl.UpdateAPI)
 
-	// Accesos de clientes a la app Android (ÚNICO permiso client_access.manage). Son rutas del personal: solo escriben en las
+	// Accesos de clientes a la app Android (ÚNICO permiso estudio.client_access.manage). Son rutas del personal: solo escriben en las
 	// tablas client_*; la API que usa el cliente vive aparte en /api/client/v1 (clientapi.Wire, llamado desde main.go).
 	clientapi.RegisterStaffRoutes(api.Group("/client-access", middleware.RequirePermission(rbac.ClientAccessManage)), database.DB, config.AppConfig)
 }

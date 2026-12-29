@@ -7,6 +7,7 @@ import { PAGE_FILL_CLASS } from '../../constants/pageLayout';
 import { solAccessMissing, type SunatAccessTarget } from '../../utils/sunatSol';
 import SunatAccessModal from '../../components/finance/SunatAccessModal';
 import AccessActionsMenu from '../../components/finance/AccessActionsMenu';
+import ManagerBirthdayDialog from '../../components/companies/ManagerBirthdayDialog';
 import {
   companyAccessCredentialsService,
   type CompanyAccessCredentialFilterFacets,
@@ -288,6 +289,9 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
     () => !isAssistantView && auth.hasPermission(P.companyCredentialsImport),
     [isAssistantView],
   );
+  // Asistente → Empresas: registrar el gerente y su fecha de nacimiento (alimenta Administración → Cumpleaños).
+  const canEditManager = useMemo(() => isAssistantView && auth.hasPermission(P.companiesManagerUpdate), [isAssistantView]);
+  const [managerRow, setManagerRow] = useState<CompanyAccessCredentialRow | null>(null);
 
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
@@ -1045,6 +1049,23 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
                       </>
                     ) : null}
                     <td className={`${TD_ACTIONS} ${rowBg}`}>
+                      {canEditManager ? (
+                        <button
+                          type="button"
+                          title={
+                            row.manager_birth_date
+                              ? `Gerente: ${row.manager_name || 'sin nombre'} · nació el ${row.manager_birth_date.split('-').reverse().join('/')}`
+                              : 'Registrar gerente y fecha de nacimiento'
+                          }
+                          onClick={() => setManagerRow(row)}
+                          className={`mr-1.5 inline-flex items-center px-2.5 py-1 rounded-full border text-xs font-medium hover:bg-slate-50 ${
+                            row.manager_birth_date ? 'border-emerald-200 text-emerald-700' : 'border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <i className="fas fa-cake-candles mr-1" aria-hidden />
+                          Gerente
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         title={canManage ? 'Editar credenciales' : 'Ver credenciales'}
@@ -1072,6 +1093,20 @@ const CompanyAccessCredentials = ({ variant = 'finance' }: CompanyAccessCredenti
           />
         </div>
       </div>
+
+      {managerRow ? (
+        <ManagerBirthdayDialog
+          open
+          companyId={managerRow.company_id}
+          businessName={managerRow.business_name}
+          managerName={managerRow.manager_name ?? ''}
+          managerBirthDate={managerRow.manager_birth_date ?? ''}
+          onClose={() => setManagerRow(null)}
+          onSaved={(v) =>
+            setRows((prev) => prev.map((r) => (r.company_id === managerRow.company_id ? { ...r, manager_name: v.manager_name, manager_birth_date: v.manager_birth_date } : r)))
+          }
+        />
+      ) : null}
 
       {editOpen && editRow
         ? createPortal(

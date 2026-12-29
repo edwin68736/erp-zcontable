@@ -38,6 +38,10 @@ type FirmConfig struct {
 	ClavesSolDigColorsJSON string `gorm:"type:text" json:"claves_sol_dig_colors_json,omitempty"`
 	// Capturas de buzón SUNAT/SUNAFIL que debe subir el asistente por semana (1–7).
 	MailboxCapturesPerWeek int `gorm:"not null;default:2" json:"mailbox_captures_per_week"`
+	// Tarjeta de cumpleaños (diseño global para los gerentes de las empresas). Se editan solo por /settings/birthday-card,
+	// no por el formulario general de la configuración (json:"-").
+	BirthdayCardTemplateJSON string `gorm:"type:text" json:"-"`
+	BirthdayCardBgURL        string `gorm:"size:512" json:"-"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

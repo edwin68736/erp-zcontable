@@ -105,6 +105,7 @@ func (ctrl *FiscalReceiptController) ListFiscalReceiptsAPI(c fiber.Ctx) error {
 		Number:          number,
 		TaxSettlementID: taxSettlementID,
 		NeedsSettlement: needsSettlement,
+		Area:            areaParam(c),
 		Page:            page,
 		PerPage:         perPage,
 	}

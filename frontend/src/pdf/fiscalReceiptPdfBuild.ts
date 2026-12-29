@@ -9,12 +9,32 @@ import {
 import type { FirmConfig } from '../types/dashboard';
 import type { PosSaleDetail } from '../services/posSales';
 import { loadImageBlobForPdf } from '../utils/pdfLogo';
+import {
+  EINVOICE_SHEET_BLOCK_H,
+  EINVOICE_TICKET_BLOCK_H,
+  drawEInvoiceSheetBlock,
+  drawEInvoiceTicketBlock,
+  isElectronicReceipt,
+  loadEInvoicePdfData,
+  type EInvoicePdfData,
+} from './einvoicePdf';
 export function docTypeLabel(code: string) {
   const c = (code ?? '').trim();
   if (c === '01') return 'FACTURA';
   if (c === '03') return 'BOLETA';
+  if (c === '07') return 'NOTA DE CRÉDITO';
   if (c === '00' || c === 'NV') return 'NOTA DE VENTA';
   return c || 'COMPROBANTE';
+}
+
+/** Nota de crédito: comprobante que corrige y motivo (SUNAT exige imprimirlos). */
+function creditNoteInfoRows(receipt: PosSaleDetail): [string, string][] {
+  if ((receipt.document_type_id ?? '').trim() !== '07') return [];
+  const motivo = [receipt.note_reason_code, receipt.note_reason].filter(Boolean).join(' - ');
+  return [
+    ['DOC. QUE MODIFICA:', receipt.affected_number || '-'],
+    ['MOTIVO:', motivo || '-'],
+  ];
 }
 
 const M = 36;
@@ -67,6 +87,31 @@ const money = (v: number) =>
 
 /** Monto con símbolo y espacio: «S/ 450.00» */
 const moneyPen = (v: number) => `S/ ${money(v)}`;
+
+/**
+ * Boleta (03), factura (01) y nota de crédito (07) discriminan el IGV (OP. GRAVADA + IGV + TOTAL). La nota de venta
+ * (00) y los demás internos NO: sus precios ya lo incluyen y solo muestran el total.
+ */
+export function receiptShowsIgvBreakdown(receipt: PosSaleDetail): boolean {
+  const c = (receipt.document_type_id ?? '').trim();
+  return c === '01' || c === '03' || c === '07';
+}
+
+/** Filas previas al TOTAL en el pie del comprobante: descuento (si hay) y, en boleta/factura/NC, OP. GRAVADA e IGV. */
+export function receiptTotalsRows(receipt: PosSaleDetail): { label: string; value: string }[] {
+  const rows: { label: string; value: string }[] = [];
+  const total = Number(receipt.total ?? 0);
+  const discount = Number(receipt.total_discount ?? 0);
+  if (discount > 0.005) rows.push({ label: 'DESCUENTO', value: `-${moneyPen(discount)}` });
+  if (receiptShowsIgvBreakdown(receipt)) {
+    const hasParts = receipt.subtotal != null && receipt.tax_amount != null;
+    const base = hasParts ? Number(receipt.subtotal) : Math.round((total / 1.18) * 100) / 100;
+    const igv = hasParts ? Number(receipt.tax_amount) : Math.round((total - base) * 100) / 100;
+    rows.push({ label: 'OP. GRAVADA', value: moneyPen(base) });
+    rows.push({ label: 'IGV (18%)', value: moneyPen(igv) });
+  }
+  return rows;
+}
 
 /** Helvetica WinAnsi no admite guiones Unicode ni em dash; normaliza antes de drawText. */
 function pdfSafeText(text: string): string {
@@ -393,6 +438,16 @@ type SheetRowLayout = {
   ln: NonNullable<PosSaleDetail['lines']>[number];
 };
 
+/** Descripción de la línea del comprobante; si el vendedor agregó una nota, va en una línea aparte debajo. */
+function lineDescriptionWithNote(
+  ln: { description?: string; product_name?: string; item_note?: string },
+  fallback = '-',
+): string {
+  const desc = ln.description || ln.product_name || fallback;
+  const note = ln.item_note?.trim();
+  return note ? `${desc}\nNota: ${note}` : desc;
+}
+
 function computeSheetRowLayouts(
   lineItems: NonNullable<PosSaleDetail['lines']>,
   font: PDFFont,
@@ -404,7 +459,7 @@ function computeSheetRowLayouts(
   const cellPad = 3;
   const out: SheetRowLayout[] = [];
   for (const ln of lineItems) {
-    const desc = ln.description || ln.product_name || '-';
+    const desc = lineDescriptionWithNote(ln);
     const code = ln.internal_code?.trim() || '-';
     const descLines = wrapLinesByWidthMultiline(desc, font, cellSize, descColW - cellPad * 2, 30);
     const codeLines = wrapLinesByWidthMultiline(code, font, cellSize, codeColW - cellPad * 2, 4);
@@ -430,6 +485,7 @@ function drawSheetFooterSection(
   bankInfo: string,
   payRows: PdfPaymentRow[],
   payLayout: { paymentBlockH: number; payLineH: number },
+  einv: EInvoicePdfData | null,
 ): number {
   const bottomSpacing = 8;
   const sellerH = 14;
@@ -508,6 +564,11 @@ function drawSheetFooterSection(
   });
   y += sellerH + bottomSpacing;
 
+  if (einv) {
+    drawEInvoiceSheetBlock(page, y, M, einv, font, fontB);
+    y += EINVOICE_SHEET_BLOCK_H + bottomSpacing;
+  }
+
   const foot = 'GRACIAS POR SU PREFERENCIA';
   const ftw = fontB.widthOfTextAtSize(foot, 9);
   page.drawText(foot, {
@@ -545,6 +606,12 @@ function applyReceiptPdfMetadata(doc: PDFDocument, receipt: PosSaleDetail) {
   const title = (receipt.number ?? '').trim() || `comprobante-${receipt.id}`;
   doc.setTitle(title);
   doc.setAuthor('ZContable');
+  // Fechas del archivo = fecha de emisión: el PDF de un comprobante sale idéntico byte a byte cada vez que se genera
+  // (pdf-lib pondría la hora actual y dos descargas del mismo comprobante diferirían).
+  const issued = new Date(receipt.issue_date ?? '');
+  const fixed = Number.isNaN(issued.getTime()) ? new Date(0) : issued;
+  doc.setCreationDate(fixed);
+  doc.setModificationDate(fixed);
 }
 
 function sellerName(receipt: PosSaleDetail): string {
@@ -637,7 +704,7 @@ function estimateTicketHeight(receipt: PosSaleDetail, firm: FirmConfig | null, d
   }
   let itemsH = 14;
   for (const ln of lines) {
-    const desc = ln.description || ln.product_name || '';
+    const desc = lineDescriptionWithNote(ln, '');
     const descLines = wrapLinesByWidthMultiline(desc, dataFont, cellSize, descColW - 4, 20);
     itemsH += Math.max(10, descLines.length * descLineH + 2);
   }
@@ -649,7 +716,8 @@ function estimateTicketHeight(receipt: PosSaleDetail, firm: FirmConfig | null, d
     addrText === ''
       ? 0
       : wrapLinesByWidthMultiline(addrText, dataFont, TICKET_SZ_KV, addrValueW, 12).length * 9 + 2;
-  return Math.min(1600, Math.max(440, 300 + itemsH + bankH + payLines * 14 + 70 + addrH));
+  const einvH = isElectronicReceipt(receipt) ? EINVOICE_TICKET_BLOCK_H : 0;
+  return Math.min(1800, Math.max(440, 300 + itemsH + bankH + payLines * 14 + 70 + receiptTotalsRows(receipt).length * 9 + addrH + einvH));
 }
 
 export async function buildFiscalReceiptA4Pdf(
@@ -672,12 +740,17 @@ async function buildFiscalReceiptSheetPdf(
   layout: FiscalSheetLayout,
 ): Promise<Uint8Array> {
   const PAGE_W = layout.pageW;
-  const PAGE_H = layout.pageH;
   const M = layout.margin;
   const doc = await PDFDocument.create();
   applyReceiptPdfMetadata(doc, receipt);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const fontB = await doc.embedFont(StandardFonts.HelveticaBold);
+  // Boleta/factura electrónica: QR + hash congelados al firmar. Sin hash no hay PDF (lanza EInvoiceNotReadyError).
+  const einv = await loadEInvoicePdfData(doc, receipt);
+  const einvH = einv ? EINVOICE_SHEET_BLOCK_H + 8 : 0;
+  const useFlowLayout = layout.pageH < 550;
+  // En A5 (la hoja crece en vez de apretar el contenido) el bloque del QR agranda la página.
+  const PAGE_H = layout.pageH + (useFlowLayout ? einvH : 0);
   const page = doc.addPage([PAGE_W, PAGE_H]);
   const contentW = PAGE_W - M * 2;
   const payRows = paymentMethodsForPdf(receipt);
@@ -830,6 +903,7 @@ async function buildFiscalReceiptSheetPdf(
     ['CLIENTE:', receipt.customer_name ?? '-'],
     [`${customerDocLabel(receipt)}:`, receipt.customer_number || '-'],
     ['DIRECCIÓN:', receipt.company?.address?.trim() || '-'],
+    ...creditNoteInfoRows(receipt),
   ];
   const infoLabelW = 118;
   const infoValueX = M + infoLabelW;
@@ -868,7 +942,6 @@ async function buildFiscalReceiptSheetPdf(
   );
   const rowLayouts = computeSheetRowLayouts(lineItems, font, colW.desc, colW.code);
   const contentRowsH = rowLayouts.reduce((s, r) => s + r.rowH, 0);
-  const useFlowLayout = PAGE_H < 550;
   const cols = [
     { key: 'cant', label: 'CANT.', w: colW.cant, align: 'center' as const },
     { key: 'unit', label: 'UNIDAD', w: colW.unit, align: 'center' as const },
@@ -886,13 +959,15 @@ async function buildFiscalReceiptSheetPdf(
   }
 
   const tableHeadH = 14;
-  const totalsSectionH = 22;
+  const totalsExtraRows = receiptTotalsRows(receipt);
+  const totalsSectionH = 22 + totalsExtraRows.length * 11;
   const totalsGap = 18;
   const sellerH = 14;
   const footerBlockH = 18;
   const bottomSpacing = 8;
   const bankBlockH = estimateBankBlockHeight(bankInfo);
   const bottomBlockH =
+    einvH +
     footerBlockH +
     bottomSpacing +
     sellerH +
@@ -979,17 +1054,16 @@ async function buildFiscalReceiptSheetPdf(
 
   // -- Totales (debajo de la tabla, alineados a la derecha) --
   const total = receipt.total ?? 0;
-  const discount = receipt.total_discount ?? 0;
   const totalsRight = PAGE_W - M;
   let totalsLineY = totalsStartY;
-  if (discount > 0.005) {
-    drawRightText(page, `DESCUENTO: -${moneyPen(discount)}`, totalsRight, totalsLineY, 8, font, C.black);
-    totalsLineY -= 11;
+  for (const row of totalsExtraRows) {
+    drawRightText(page, `${row.label}: ${row.value}`, totalsRight, totalsLineY, 8, font, C.black);
+    totalsLineY += 11;
   }
   drawRightText(page, `TOTAL A PAGAR: ${moneyPen(total)}`, totalsRight, totalsLineY, 9, fontB, C.black);
 
   if (useFlowLayout) {
-    drawSheetFooterSection(page, totalsLineY + 12, receipt, contentW, M, font, fontB, bankInfo, payRows, payLayout);
+    drawSheetFooterSection(page, totalsLineY + 12, receipt, contentW, M, font, fontB, bankInfo, payRows, payLayout, einv);
   } else {
     // -- Bloque inferior anclado al pie de página (A4) --
     let bottomY = PAGE_H - M - footerBlockH;
@@ -1009,6 +1083,11 @@ async function buildFiscalReceiptSheetPdf(
       font,
       color: C.gray,
     });
+
+    if (einv) {
+      bottomY -= bottomSpacing + EINVOICE_SHEET_BLOCK_H;
+      drawEInvoiceSheetBlock(page, bottomY, M, einv, font, fontB);
+    }
 
     bottomY -= bottomSpacing + sellerH;
     page.drawText(`Vendedor: ${sellerName(receipt)}`, {
@@ -1091,6 +1170,7 @@ export async function buildFiscalReceiptTicketPdf(
   const doc = await PDFDocument.create();
   applyReceiptPdfMetadata(doc, receipt);
   const fontB = await doc.embedFont(StandardFonts.HelveticaBold);
+  const einv = await loadEInvoicePdfData(doc, receipt);
   /** En térmica el trazo regular es débil; datos con negrita para legibilidad uniforme. */
   const dataFont = fontB;
   const pageH = estimateTicketHeight(receipt, firm, dataFont);
@@ -1160,6 +1240,9 @@ export async function buildFiscalReceiptTicketPdf(
     fontB,
   );
   y = drawTicketAddressBlock(page, receipt.company?.address?.trim() || '-', y, dataFont, fontB);
+  for (const [label, value] of creditNoteInfoRows(receipt)) {
+    y = drawTicketKv(page, label.replace(/:$/, '') + ':', value, y, dataFont, fontB);
+  }
   y = drawTicketKv(page, 'Vendedor:', sellerName(receipt), y, dataFont, fontB);
   y += 2;
   drawTicketDivider(page, y);
@@ -1210,7 +1293,7 @@ export async function buildFiscalReceiptTicketPdf(
   for (const ln of lines) {
     const code = ln.internal_code?.trim() || '-';
     const unitId = ln.unit_type_id?.trim() || 'NIU';
-    const desc = ln.description || ln.product_name || '-';
+    const desc = lineDescriptionWithNote(ln);
     const codeLines = wrapLinesByWidthMultiline(code, dataFont, cellSize, col.cod.w - 2, 3);
     const descLines = wrapLinesByWidthMultiline(desc, dataFont, cellSize, col.desc.w - 2, 25);
     const rowLineCount = Math.max(1, codeLines.length, descLines.length);
@@ -1241,12 +1324,11 @@ export async function buildFiscalReceiptTicketPdf(
   y += 10;
 
   const total = receipt.total ?? 0;
-  const discount = receipt.total_discount ?? 0;
-  if (discount > 0.005) {
-    const discLabel = `DESCUENTO: -${moneyPen(discount)}`;
-    const dlw = fontB.widthOfTextAtSize(discLabel, TICKET_SZ_BODY);
-    page.drawText(pdfSafeText(discLabel), {
-      x: TICKET_W - TICKET_M - dlw,
+  for (const row of receiptTotalsRows(receipt)) {
+    const rowLabel = `${row.label}: ${row.value}`;
+    const rlw = fontB.widthOfTextAtSize(pdfSafeText(rowLabel), TICKET_SZ_BODY);
+    page.drawText(pdfSafeText(rowLabel), {
+      x: TICKET_W - TICKET_M - rlw,
       y: topY(page, y + 7),
       size: TICKET_SZ_BODY,
       font: fontB,
@@ -1327,6 +1409,11 @@ export async function buildFiscalReceiptTicketPdf(
       y += 1;
     }
     y += 4;
+  }
+
+  if (einv) {
+    drawEInvoiceTicketBlock(page, y, einv, fontB, TICKET_W);
+    y += EINVOICE_TICKET_BLOCK_H;
   }
 
   drawCentered(page, 'GRACIAS POR SU PREFERENCIA', y, TICKET_SZ_META, fontB, TICKET_INK);

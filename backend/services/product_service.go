@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"miappfiber/database"
 	"miappfiber/models"
@@ -15,10 +16,12 @@ type ProductListParams struct {
 	Query  string
 	Kind   string
 	Active string
+	// Area: catálogo a listar (contabilidad | administracion). Vacío = contabilidad.
+	Area string
 }
 
 func buildProductListQuery(params ProductListParams) *gorm.DB {
-	q := database.DB.Model(&models.Product{})
+	q := database.DB.Model(&models.Product{}).Where("area = ?", models.NormalizeProductArea(params.Area))
 	if s := strings.TrimSpace(params.Query); s != "" {
 		like := "%" + s + "%"
 		q = q.Where(
@@ -46,14 +49,40 @@ func formatSaleUnitPriceString(price float64, symbol string) string {
 	return fmt.Sprintf("%s %.2f", sym, price)
 }
 
-func validateProductCategoryFK(id *uint) error {
+// validateProductCategoryFK exige que la categoría exista y sea del mismo catálogo (área) que el producto.
+func validateProductCategoryFK(id *uint, area string) error {
 	if id == nil || *id == 0 {
 		return nil
 	}
 	var n int64
-	database.DB.Model(&models.ProductCategory{}).Where("id = ?", *id).Count(&n)
+	database.DB.Model(&models.ProductCategory{}).
+		Where("id = ? AND area = ?", *id, models.NormalizeProductArea(area)).Count(&n)
 	if n == 0 {
-		return errors.New("categoría no válida")
+		return errors.New("categoría no válida para este catálogo")
+	}
+	return nil
+}
+
+// EnsureProductsInArea verifica que cada producto exista y pertenezca al catálogo del área indicada.
+// Las pantallas ya filtran el selector; esto evita que un cliente mande el id de otro catálogo.
+func EnsureProductsInArea(ids []uint, area string) error {
+	area = models.NormalizeProductArea(area)
+	seen := map[uint]bool{}
+	for _, id := range ids {
+		if id == 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		var p models.Product
+		if err := database.DB.Select("id", "area").First(&p, id).Error; err != nil {
+			return errors.New("producto no encontrado")
+		}
+		if models.NormalizeProductArea(p.Area) != area {
+			if area == models.ProductAreaAdministracion {
+				return errors.New("el producto pertenece al catálogo de Contabilidad y no se puede usar en esta venta")
+			}
+			return errors.New("el producto pertenece al catálogo de Administración y no se puede usar aquí")
+		}
 	}
 	return nil
 }
@@ -105,11 +134,11 @@ func applyProductCreateDefaults(p *models.Product) {
 // DefaultProductCategoryIDForSync prioriza categoría "Servicios", si no existe la primera por orden.
 func DefaultProductCategoryIDForSync() *uint {
 	var cat models.ProductCategory
-	if err := database.DB.Where("LOWER(TRIM(name)) = ?", "servicios").First(&cat).Error; err == nil && cat.ID > 0 {
+	if err := database.DB.Where("area = ? AND LOWER(TRIM(name)) = ?", models.ProductAreaContabilidad, "servicios").First(&cat).Error; err == nil && cat.ID > 0 {
 		id := cat.ID
 		return &id
 	}
-	if err := database.DB.Order("sort_order ASC, id ASC").First(&cat).Error; err == nil && cat.ID > 0 {
+	if err := database.DB.Where("area = ?", models.ProductAreaContabilidad).Order("sort_order ASC, id ASC").First(&cat).Error; err == nil && cat.ID > 0 {
 		id := cat.ID
 		return &id
 	}
@@ -169,6 +198,7 @@ func normalizeProductKind(k string) string {
 }
 
 func (s *ProductService) Create(input *models.Product) error {
+	input.Area = models.NormalizeProductArea(input.Area)
 	input.ProductKind = normalizeProductKind(input.ProductKind)
 	input.Description = strings.TrimSpace(input.Description)
 	if input.Description == "" {
@@ -177,14 +207,14 @@ func (s *ProductService) Create(input *models.Product) error {
 	codTuki := strings.TrimSpace(input.TukifacItemID)
 	if codTuki != "" {
 		var dup int64
-		database.DB.Model(&models.Product{}).Where("tukifac_item_id = ?", codTuki).Count(&dup)
+		database.DB.Model(&models.Product{}).Where("tukifac_item_id = ? AND area = ?", codTuki, input.Area).Count(&dup)
 		if dup > 0 {
-			return errors.New("ya existe un producto con ese código interno Tukifac (tukifac_item_id)")
+			return errors.New("ya existe un producto con ese código interno Tukifac (tukifac_item_id) en este catálogo")
 		}
 	}
 	input.TukifacItemID = codTuki
 	input.ImageURL = ""
-	if err := validateProductCategoryFK(input.ProductCategoryID); err != nil {
+	if err := validateProductCategoryFK(input.ProductCategoryID, input.Area); err != nil {
 		return err
 	}
 	applyProductCreateDefaults(input)
@@ -200,7 +230,8 @@ func (s *ProductService) Update(id uint, input *models.Product) error {
 	if strings.TrimSpace(input.Description) == "" {
 		return errors.New("la descripción es requerida")
 	}
-	if err := validateProductCategoryFK(input.ProductCategoryID); err != nil {
+	// El catálogo (área) de un producto no cambia: se ignora el que venga en el cuerpo.
+	if err := validateProductCategoryFK(input.ProductCategoryID, p.Area); err != nil {
 		return err
 	}
 
@@ -257,10 +288,10 @@ func (s *ProductService) Update(id uint, input *models.Product) error {
 	if codTuki != "" {
 		var dup int64
 		database.DB.Model(&models.Product{}).
-			Where("tukifac_item_id = ? AND id <> ?", codTuki, id).
+			Where("tukifac_item_id = ? AND area = ? AND id <> ?", codTuki, p.Area, id).
 			Count(&dup)
 		if dup > 0 {
-			return errors.New("ya existe otro producto con ese código interno Tukifac (tukifac_item_id)")
+			return errors.New("ya existe otro producto con ese código interno Tukifac (tukifac_item_id) en este catálogo")
 		}
 	}
 	p.TukifacItemID = codTuki
@@ -279,4 +310,84 @@ func (s *ProductService) Delete(id uint) error {
 		return gorm.ErrRecordNotFound
 	}
 	return res.Error
+}
+
+// ProductCopyResult resume una copia entre catálogos.
+type ProductCopyResult struct {
+	Copied  int `json:"copied"`
+	Skipped int `json:"skipped"` // ya existían en el destino (misma descripción)
+}
+
+// CopyToArea copia productos del catálogo de origen al de destino. Con ids copia solo esos; sin ids,
+// todos los activos del origen. Lo ya copiado (misma descripción y tipo en el destino) se omite, así
+// que repetir la operación no duplica. Cada categoría se busca por nombre en el destino y, si no
+// existe, se crea allí.
+func (s *ProductService) CopyToArea(from, to string, ids []uint) (*ProductCopyResult, error) {
+	from = models.NormalizeProductArea(from)
+	to = models.NormalizeProductArea(to)
+	if from == to {
+		return nil, errors.New("el catálogo de origen y el de destino deben ser distintos")
+	}
+	q := database.DB.Preload("ProductCategory").Where("area = ?", from)
+	if len(ids) > 0 {
+		q = q.Where("id IN ?", ids)
+	} else {
+		q = q.Where("active = ?", true)
+	}
+	var src []models.Product
+	if err := q.Order("id ASC").Find(&src).Error; err != nil {
+		return nil, err
+	}
+	res := &ProductCopyResult{}
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		catByName := map[string]*uint{}
+		for _, p := range src {
+			var dup int64
+			if err := tx.Model(&models.Product{}).
+				Where("area = ? AND product_kind = ? AND LOWER(TRIM(description)) = ?", to, p.ProductKind, strings.ToLower(strings.TrimSpace(p.Description))).
+				Count(&dup).Error; err != nil {
+				return err
+			}
+			if dup > 0 {
+				res.Skipped++
+				continue
+			}
+			var catID *uint
+			if p.ProductCategory != nil && strings.TrimSpace(p.ProductCategory.Name) != "" {
+				key := strings.ToLower(strings.TrimSpace(p.ProductCategory.Name))
+				if cached, ok := catByName[key]; ok {
+					catID = cached
+				} else {
+					var cat models.ProductCategory
+					err := tx.Where("area = ? AND LOWER(TRIM(name)) = ?", to, key).First(&cat).Error
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						cat = models.ProductCategory{Name: strings.TrimSpace(p.ProductCategory.Name), Area: to, SortOrder: p.ProductCategory.SortOrder, Active: true}
+						err = tx.Create(&cat).Error
+					}
+					if err != nil {
+						return err
+					}
+					id := cat.ID
+					catID = &id
+					catByName[key] = catID
+				}
+			}
+			c := p
+			c.ID = 0
+			c.Area = to
+			c.ProductCategory = nil
+			c.ProductCategoryID = catID
+			c.CreatedAt = time.Time{}
+			c.UpdatedAt = time.Time{}
+			if err := tx.Create(&c).Error; err != nil {
+				return err
+			}
+			res.Copied++
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }

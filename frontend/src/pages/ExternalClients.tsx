@@ -86,7 +86,7 @@ const ExternalClients = () => {
           <PageHeading hint="Registrados desde ventas rápidas. No llevan contabilidad hasta convertirlos en cliente del estudio.">Clientes externos (POS)</PageHeading>
         </div>
         <Link
-          to="/pos"
+          to="/administracion/ventas"
           className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
         >
           <i className="fas fa-cash-register text-xs" />

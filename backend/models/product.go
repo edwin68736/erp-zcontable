@@ -1,15 +1,35 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
 )
 
+// Áreas del estudio dueñas de un catálogo. Cada producto/servicio y cada categoría pertenece a una sola.
+const (
+	ProductAreaContabilidad   = "contabilidad"
+	ProductAreaAdministracion = "administracion"
+)
+
+// NormalizeProductArea devuelve el área indicada (administracion o contabilidad). Cualquier otro
+// valor, incluido el vacío, es contabilidad: es el área histórica a la que pertenece todo lo anterior.
+func NormalizeProductArea(v string) string {
+	if strings.EqualFold(strings.TrimSpace(v), ProductAreaAdministracion) {
+		return ProductAreaAdministracion
+	}
+	return ProductAreaContabilidad
+}
+
 // Product almacena ítems SUNAT (bienes o servicios), locales o sincronizados desde Tukifac.
 // tukifac_item_id (columna + JSON): codigo_interno del catálogo Tukifac (texto); se envía así en emisión.
 type Product struct {
 	ID uint `gorm:"primaryKey" json:"id"`
+
+	// Area: catálogo al que pertenece (contabilidad | administracion). Lo anterior a esta columna queda
+	// en contabilidad por el default. No se cambia después de crearlo.
+	Area string `gorm:"size:20;not null;default:contabilidad;index" json:"area"`
 
 	TukifacItemID string `gorm:"column:tukifac_item_id;size:64;index" json:"tukifac_item_id,omitempty"`
 	// TukifacItemTypeID: metadato remoto si sellnow devuelve item_type_id (referencia en Tukifac).

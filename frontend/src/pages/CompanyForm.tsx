@@ -119,7 +119,7 @@ const CompanyForm = () => {
   const [defaultPaymentDocumentType, setDefaultPaymentDocumentType] = useState<'rh' | 'factura'>('rh');
   const [clientType, setClientType] = useState<'estudio' | 'externo'>('estudio');
 
-  // «Accesos de clientes» (app Android): solo al editar una empresa del estudio y con el permiso client_access.manage.
+  // «Accesos de clientes» (app Android): solo al editar una empresa del estudio y con el permiso estudio.client_access.manage.
   const canClientAccess = useMemo(() => auth.hasPermission(P.clientAccessManage), []);
   const [activeTab, setActiveTab] = useState<'company' | 'team' | 'contacts' | 'access'>(
     searchParams.get('tab') === 'access' && canClientAccess ? 'access' : 'company',
@@ -144,7 +144,7 @@ const CompanyForm = () => {
         setError('');
         const [c, list, contactsList, plans, suggestedCode] = await Promise.all([
           isEdit && companyId ? companiesService.get(companyId) : Promise.resolve(null),
-          isAdmin ? usersService.list() : Promise.resolve([] as User[]),
+          isAdmin ? usersService.directory() : Promise.resolve([] as User[]),
           isEdit && companyId ? contactsService.listByCompany(companyId) : Promise.resolve([] as Contact[]),
           subscriptionPlansService.list().catch(() => [] as SubscriptionPlan[]),
           !isEdit ? companiesService.getNextInternalCode().catch(() => null as string | null) : Promise.resolve(null),

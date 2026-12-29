@@ -33,7 +33,7 @@ type Props = {
 /**
  * Accesos de clientes de UNA empresa (ficha de la empresa → «Accesos de clientes», decisión D-13). Lista los usuarios de la
  * app vinculados a la empresa y permite crear el acceso, restablecer la contraseña y el resto de acciones. Requiere el
- * permiso `client_access.manage` (la ruta y la pestaña ya lo exigen; el servidor lo valida de todos modos).
+ * permiso `estudio.client_access.manage` (la ruta y la pestaña ya lo exigen; el servidor lo valida de todos modos).
  */
 const ClientAccessPanel = ({ companyId, companyName }: Props) => {
   const [rows, setRows] = useState<ClientAccessAccount[]>([]);

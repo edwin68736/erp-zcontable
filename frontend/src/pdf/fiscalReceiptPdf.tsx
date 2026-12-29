@@ -1,3 +1,4 @@
+import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
 import type { FirmConfig } from '../types/dashboard';
 import type { PosSaleDetail } from '../services/posSales';
 import { buildFiscalReceiptA4Pdf, buildFiscalReceiptA5Pdf, buildFiscalReceiptTicketPdf } from './fiscalReceiptPdfBuild';
@@ -38,6 +39,66 @@ export async function buildFiscalReceiptPdfBlob(
         ? await buildFiscalReceiptA5Pdf(receipt, cfg)
         : await buildFiscalReceiptA4Pdf(receipt, cfg);
   return new Blob([Uint8Array.from(bytes)], { type: 'application/pdf' });
+}
+
+/**
+ * Marca de agua diagonal «VISTA PREVIA» y leyenda «SIN VALIDEZ» en cada hoja. Es de uso interno: el comprobante
+ * emitido nunca pasa por aquí.
+ */
+async function stampPreviewWatermark(bytes: Uint8Array): Promise<Uint8Array> {
+  const doc = await PDFDocument.load(bytes);
+  const font = await doc.embedFont(StandardFonts.HelveticaBold);
+  const color = rgb(0.82, 0.1, 0.1);
+  const angle = 40;
+  const rad = (angle * Math.PI) / 180;
+  for (const page of doc.getPages()) {
+    const { width, height } = page.getSize();
+    // El texto ocupa ~85 % del lado más corto, girado: se lee entero también en el ticket angosto.
+    const label = 'VISTA PREVIA';
+    const base = font.widthOfTextAtSize(label, 100);
+    const size = Math.min(100, (Math.min(width, height) * 0.85 * 100) / base / Math.cos(rad) / 1.15);
+    const w = font.widthOfTextAtSize(label, size);
+    const h = size * 0.7;
+    const cx = width / 2;
+    const cy = height / 2;
+    page.drawText(label, {
+      x: cx - ((w / 2) * Math.cos(rad) - (h / 2) * Math.sin(rad)),
+      y: cy - ((w / 2) * Math.sin(rad) + (h / 2) * Math.cos(rad)),
+      size,
+      font,
+      color,
+      opacity: 0.16,
+      rotate: degrees(angle),
+    });
+    const note = 'SIN VALIDEZ - NO ES UN COMPROBANTE EMITIDO';
+    const noteSize = Math.min(7, ((width - 16) / font.widthOfTextAtSize(note, 7)) * 7);
+    page.drawText(note, {
+      x: (width - font.widthOfTextAtSize(note, noteSize)) / 2,
+      y: 5,
+      size: noteSize,
+      font,
+      color,
+      opacity: 0.8,
+    });
+  }
+  return doc.save();
+}
+
+/** PDF de la vista previa de una venta aún no emitida (mismo diseño del comprobante, con marca de agua). */
+export async function buildFiscalReceiptPreviewBlob(
+  draft: PosSaleDetail,
+  firm: FirmBranding,
+  format: ReceiptPdfFormat = 'ticket',
+): Promise<Blob> {
+  const cfg = firmFromBranding(firm);
+  const raw =
+    format === 'ticket'
+      ? await buildFiscalReceiptTicketPdf(draft, cfg)
+      : format === 'a5'
+        ? await buildFiscalReceiptA5Pdf(draft, cfg)
+        : await buildFiscalReceiptA4Pdf(draft, cfg);
+  const stamped = await stampPreviewWatermark(raw);
+  return new Blob([Uint8Array.from(stamped)], { type: 'application/pdf' });
 }
 
 /**

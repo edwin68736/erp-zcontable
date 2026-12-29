@@ -1,6 +1,8 @@
 package database
 
 import (
+	"strings"
+
 	"miappfiber/models"
 
 	"gorm.io/gorm/clause"
@@ -14,7 +16,7 @@ func SeedFiscalDocumentSeries() error {
 		return err
 	}
 	if count > 0 {
-		return nil
+		return backfillFiscalSeriesDefaults()
 	}
 
 	defaults := []models.FiscalDocumentSeries{
@@ -32,4 +34,46 @@ func SeedFiscalDocumentSeries() error {
 		}
 	}
 	return nil
+}
+
+// backfillFiscalSeriesDefaults deja una serie «por defecto» por cada (área, tipo) que aún no tenga ninguna
+// (instalaciones anteriores a esa columna). Mantiene el criterio de siempre: la que termina en 01, y si no, la
+// de menor id. No toca los (área, tipo) que ya tienen una marcada. Es idempotente.
+func backfillFiscalSeriesDefaults() error {
+	var rows []models.FiscalDocumentSeries
+	if err := DB.Order("id ASC").Find(&rows).Error; err != nil {
+		return err
+	}
+	type key struct{ area, code string }
+	hasDefault := map[key]bool{}
+	for _, r := range rows {
+		if r.IsDefault {
+			hasDefault[key{r.Area, r.SunatCode}] = true
+		}
+	}
+	chosen := map[key]uint{}
+	for _, r := range rows {
+		k := key{r.Area, r.SunatCode}
+		if hasDefault[k] || !r.Active {
+			continue
+		}
+		if _, ok := chosen[k]; !ok || strings.HasSuffix(r.Series, "01") && !strings.HasSuffix(rowSeries(rows, chosen[k]), "01") {
+			chosen[k] = r.ID
+		}
+	}
+	for _, id := range chosen {
+		if err := DB.Model(&models.FiscalDocumentSeries{}).Where("id = ?", id).Update("is_default", true).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rowSeries(rows []models.FiscalDocumentSeries, id uint) string {
+	for _, r := range rows {
+		if r.ID == id {
+			return r.Series
+		}
+	}
+	return ""
 }

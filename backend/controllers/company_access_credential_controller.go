@@ -198,6 +198,38 @@ func (ctrl *CompanyAccessCredentialController) UpdateAPI(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"data": row})
 }
 
+// UpdateManagerAPI registra el gerente de la empresa y su fecha de nacimiento (AAAA-MM-DD; vacía la quita). Respeta el
+// alcance de la persona: solo empresas que puede ver. Permiso companies.manager_update.
+func (ctrl *CompanyAccessCredentialController) UpdateManagerAPI(c fiber.Ctx) error {
+	allowed, err := ctrl.allowedCompanyIDs(c)
+	if err != nil {
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Error de acceso"})
+	}
+	companyID, err := strconv.ParseUint(c.Params("companyId"), 10, 64)
+	if err != nil || companyID == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "ID de empresa inválido"})
+	}
+	var body struct {
+		ManagerName      string `json:"manager_name"`
+		ManagerBirthDate string `json:"manager_birth_date"`
+	}
+	if err := c.Bind().Body(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Datos inválidos"})
+	}
+	name, birth, err := ctrl.svc.UpdateManager(uint(companyID), body.ManagerName, body.ManagerBirthDate, allowed)
+	if err != nil {
+		status := fiber.StatusBadRequest
+		if strings.Contains(err.Error(), "no encontrada") || strings.Contains(err.Error(), "alcance") {
+			status = fiber.StatusNotFound
+		}
+		return c.Status(status).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"data": fiber.Map{"company_id": companyID, "manager_name": name, "manager_birth_date": birth}})
+}
+
 func (ctrl *CompanyAccessCredentialController) ImportTemplateAPI(c fiber.Ctx) error {
 	buf, err := services.CompanyAccessCredentialImportTemplateXLSX()
 	if err != nil {

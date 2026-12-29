@@ -92,8 +92,8 @@ func TestSeedRBAC_derivesEverythingFromRegistry(t *testing.T) {
 	// Solo existen los módulos operativos (los de dominio viejos fueron eliminados).
 	var modCount int64
 	db.Model(&models.Module{}).Count(&modCount)
-	if modCount != 5 {
-		t.Fatalf("módulos=%d want 5", modCount)
+	if modCount != 6 {
+		t.Fatalf("módulos=%d want 6", modCount)
 	}
 }
 

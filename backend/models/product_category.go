@@ -10,6 +10,8 @@ import (
 type ProductCategory struct {
 	ID        uint           `gorm:"primaryKey" json:"id"`
 	Name      string         `gorm:"size:255;not null" json:"name"`
+	// Area: catálogo al que pertenece la categoría (contabilidad | administracion).
+	Area      string         `gorm:"size:20;not null;default:contabilidad;index" json:"area"`
 	SortOrder int            `gorm:"not null;default:0" json:"sort_order"`
 	Active    bool           `gorm:"not null;default:true" json:"active"`
 	CreatedAt time.Time      `json:"created_at"`

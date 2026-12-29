@@ -15,6 +15,9 @@ export type TukifacSeriesItem = {
   establishment_id: number;
   next_number?: string;
   name?: string;
+  area?: 'contabilidad' | 'administracion';
+  /** Se envía a SUNAT por el facturador (si no, es un comprobante interno). */
+  sends_to_sunat?: boolean;
 };
 
 function mapRow(row: FiscalSeriesItem): TukifacSeriesItem {
@@ -22,10 +25,12 @@ function mapRow(row: FiscalSeriesItem): TukifacSeriesItem {
     id: row.id,
     document_type_id: row.sunat_code,
     number: row.series,
-    is_default: row.series.endsWith('01'),
+    is_default: row.is_default ?? false,
     establishment_id: 1,
     next_number: row.next_number,
     name: row.name,
+    area: row.area,
+    sends_to_sunat: row.sends_to_sunat ?? false,
   };
 }
 

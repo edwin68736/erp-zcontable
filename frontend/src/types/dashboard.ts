@@ -242,6 +242,8 @@ export interface VoidedPayment extends Omit<Payment, 'voided_at' | 'voided_by' |
 
 export interface TukifacFiscalReceipt {
   id: number;
+  /** Área del comprobante (contabilidad | administracion); define qué permisos aplican sobre él. */
+  area?: string;
   external_id: string;
   company_id: number;
   document_type_id?: string;
@@ -269,6 +271,25 @@ export interface TukifacFiscalReceipt {
   pdf_url?: string;
   /** Periodo contable / liquidación (detalle PDF). */
   period_label?: string;
+  /** Facturación electrónica: vacío = comprobante interno; pending | signed | accepted | observed | rejected | error. */
+  einvoice_status?: string;
+  /** Valor resumen (hash del XML firmado) y texto del QR: se fijan al firmar y no cambian. */
+  sunat_hash?: string;
+  qr_data?: string;
+  sunat_code?: string;
+  sunat_message?: string;
+  einvoice_last_error?: string;
+  /** Nota de crédito (tipo 07): motivo SUNAT, texto del motivo y comprobante que corrige. */
+  note_reason_code?: string;
+  note_reason?: string;
+  affected_doc_type?: string;
+  affected_number?: string;
+  /** Comprobante anulado: la nota de crédito aceptada por SUNAT que lo dejó sin efecto. */
+  annulled_by_receipt_id?: number | null;
+  annulled_by_number?: string;
+  annulled_at?: string | null;
+  /** Nota de venta de la que se generó esta boleta/factura. */
+  issued_from_receipt_id?: number | null;
   debt_payment_context?: DebtPaymentContext;
   company?: Company;
   linked_payment?: {
@@ -384,6 +405,8 @@ export interface UserRoleBrief {
   id: number;
   code: string;
   name: string;
+  /** Área del rol (contabilidad | administracion | estudio); «todas» = Super usuario. */
+  area?: string;
 }
 
 export interface User {

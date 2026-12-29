@@ -6,6 +6,7 @@ import {
   getCachedDocumentSeries,
   getCachedSaleNoteSeries,
   pickDefaultSeries,
+  seriesOptionLabel,
 } from '../services/tukifacSeriesCache';
 import { extractApiErrorMessage } from '../utils/apiError';
 import { formatAmount } from '../utils/format';
@@ -59,7 +60,7 @@ const IssuePaymentReceiptDialog = ({
   }, [kind, seriesTick]);
 
   useEffect(() => {
-    const d = pickDefaultSeries(rows);
+    const d = pickDefaultSeries(rows, 'contabilidad');
     setSeriesId((prev) => (prev && rows.some((r) => String(r.id) === prev) ? prev : d ? String(d.id) : ''));
   }, [rows]);
 
@@ -128,7 +129,7 @@ const IssuePaymentReceiptDialog = ({
             <option value="">Seleccione…</option>
             {rows.map((r) => (
               <option key={r.id} value={String(r.id)}>
-                {r.number}
+                {seriesOptionLabel(r)}
               </option>
             ))}
           </select>

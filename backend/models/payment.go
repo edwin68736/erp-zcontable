@@ -49,6 +49,8 @@ type Payment struct {
 	Notes          string  `gorm:"type:text" json:"notes"`
 	// FiscalStatus: na | pending_receipt | linked (vínculo comprobante Tukifac)
 	FiscalStatus string `gorm:"size:30;not null;default:'na'" json:"fiscal_status"`
+	// Area: contabilidad | administracion. Los pagos de Administración (ventas) no se mezclan con los de Contabilidad.
+	Area string `gorm:"size:20;not null;default:contabilidad;index" json:"area"`
 	// Liquidación emitida a la que se asocia el pago (imputación sugerida desde esa liquidación).
 	TaxSettlementID *uint          `gorm:"index" json:"tax_settlement_id,omitempty"`
 	CreatedAt       time.Time      `json:"created_at"`

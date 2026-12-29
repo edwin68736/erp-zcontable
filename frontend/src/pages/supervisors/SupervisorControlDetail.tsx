@@ -54,7 +54,7 @@ const SupervisorControlDetail = () => {
   const canObsCreate = useMemo(() => auth.hasPermission(P.supervisorsObservationsCreate), []);
   const canHistory = useMemo(() => auth.hasPermission(P.supervisorsHistoryView), []);
   const canAttach = useMemo(() => auth.hasPermission(P.supervisorsAttachmentsUpload), []);
-  const canPickUsers = useMemo(() => auth.hasPermission(P.usersView), []);
+  const canPickUsers = useMemo(() => auth.hasAnyPermission(P.usersView, P.accessStudio, P.supervisorsControlsUpdate, P.supervisorsLiquidationsUpdate, P.supervisorsDeclarationsUpdate), []);
   /** Asistente: ejecuta sin aprobar. Supervisor: revisa/aprueba. */
   const isOperatorOnly = useMemo(
     () =>
@@ -153,7 +153,7 @@ const SupervisorControlDetail = () => {
 
   useEffect(() => {
     if ((!canUpdateControl && !canLiqUpdate && !canDeclUpdate) || !canPickUsers) return;
-    void usersService.list().then(setUsers).catch(() => setUsers([]));
+    void usersService.directory().then(setUsers).catch(() => setUsers([]));
   }, [canUpdateControl, canLiqUpdate, canDeclUpdate, canPickUsers]);
 
   const loadAudit = useCallback(async () => {

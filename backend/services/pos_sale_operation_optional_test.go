@@ -30,3 +30,20 @@ func TestNormalizePosPayments_NumeroDeOperacionOpcional(t *testing.T) {
 		t.Fatalf("sin número debía usar la referencia general: %v %q", err, ref)
 	}
 }
+
+// La nota de una línea se limpia (espacios y saltos de línea) y se recorta a 255 caracteres sin partir letras.
+func TestNormalizePosItemNote(t *testing.T) {
+	if got := normalizePosItemNote("  Entrega\n  en   oficina  "); got != "Entrega en oficina" {
+		t.Errorf("limpieza: %q", got)
+	}
+	if got := normalizePosItemNote("   "); got != "" {
+		t.Errorf("vacía: %q", got)
+	}
+	long := ""
+	for i := 0; i < 300; i++ {
+		long += "ñ"
+	}
+	if got := normalizePosItemNote(long); len([]rune(got)) != posItemNoteMaxLen {
+		t.Errorf("largo: %d", len([]rune(got)))
+	}
+}

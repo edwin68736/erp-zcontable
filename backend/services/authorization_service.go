@@ -6,6 +6,7 @@ import (
 
 	"miappfiber/database"
 	"miappfiber/models"
+	"miappfiber/rbac"
 )
 
 // userActiveTTL cuánto se recuerda que un usuario está activo antes de volver a preguntarlo a la base.
@@ -173,9 +174,29 @@ func (s *AuthorizationService) loadPermissionSet(userID uint) (map[string]struct
 		return nil, err
 	}
 
-	out := make(map[string]struct{}, len(codes))
+	out := make(map[string]struct{}, len(codes)+3)
 	for _, c := range codes {
 		out[c] = struct{}{}
+	}
+	// La entrada a cada área se deriva de los roles: tener un rol del área (el Super usuario es de todas) abre su Home.
+	var areas []string
+	if err := database.DB.Table("roles").
+		Joins("JOIN user_roles ur ON ur.role_id = roles.id").
+		Where("ur.user_id = ?", userID).
+		Group("roles.area").
+		Pluck("roles.area", &areas).Error; err != nil {
+		return nil, err
+	}
+	for _, a := range areas {
+		if a == rbac.AreaTodas {
+			for _, x := range rbac.AreaCodes() {
+				out[rbac.AccessCodeOf(x)] = struct{}{}
+			}
+			continue
+		}
+		if c := rbac.AccessCodeOf(a); c != "" {
+			out[c] = struct{}{}
+		}
 	}
 	return out, nil
 }

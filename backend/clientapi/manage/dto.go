@@ -1,7 +1,7 @@
 // Package manage: rutas del PERSONAL (no del cliente) para administrar lo que la app muestra y que no sale del ERP: horario y
 // WhatsApp del estudio, interruptores de funciones, perfil público del equipo (con foto), cuentas de pago estructuradas (con QR
 // opcional) y comunicados a las empresas. Cuelgan de /api/client-access/*, protegidas por el JWT del personal y el ÚNICO
-// permiso client_access.manage (lo aplica routes.go sobre todo el grupo; este paquete no importa el middleware del ERP).
+// permiso estudio.client_access.manage (lo aplica routes.go sobre todo el grupo; este paquete no importa el middleware del ERP).
 // Solo escriben en las tablas client_*. Cada cambio queda en la bitácora (client_access_log) con quién lo hizo.
 package manage
 

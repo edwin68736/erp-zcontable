@@ -20,7 +20,7 @@ type Handler struct {
 	now func() time.Time
 }
 
-// Register monta las rutas sobre un router YA protegido por JWTProtected y RequirePermission(client_access.manage)
+// Register monta las rutas sobre un router YA protegido por JWTProtected y RequirePermission(estudio.client_access.manage)
 // (lo hace routes.go con el grupo /api/client-access). cfg aporta la vigencia de la clave temporal.
 func Register(r fiber.Router, d *kernel.Deps) {
 	h := &Handler{r: NewReader(d.DB), cfg: d.Cfg, now: d.Now}

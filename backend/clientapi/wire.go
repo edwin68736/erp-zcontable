@@ -131,7 +131,7 @@ func Mount(app *fiber.App, d *kernel.Deps) {
 }
 
 // RegisterStaffRoutes monta la gestión de accesos del PERSONAL sobre un router que ya trae el JWT del personal y el permiso
-// client_access.manage (lo aplica routes.go sobre /api/client-access). Si el módulo no está configurado, no monta nada.
+// estudio.client_access.manage (lo aplica routes.go sobre /api/client-access). Si el módulo no está configurado, no monta nada.
 func RegisterStaffRoutes(r fiber.Router, db *gorm.DB, cfg *config.Config) bool {
 	d, ok := NewDeps(db, cfg, nil)
 	if !ok {

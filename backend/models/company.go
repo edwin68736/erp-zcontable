@@ -34,18 +34,22 @@ type Company struct {
 	// Código interno del estudio. Único solo entre empresas ACTIVAS (validado en
 	// services/company_service.go, no por constraint de BD) — al desactivar una empresa su
 	// código queda libre para asignarse a otra; al reactivarla se revalida contra las activas.
-	InternalCode   string         `gorm:"size:50;not null" json:"code"`
-	Status         string         `gorm:"size:50;not null;default:'activo'" json:"status"` // Estado del cliente
-	TradeName      string         `gorm:"size:255" json:"trade_name"`                      // Nombre comercial (opcional)
-	IgvRate        string         `gorm:"size:10" json:"igv_rate"`                         // 18 | 10.5 (% IGV aplicable); vacío = sin configurar
-	TaxRegime      string         `gorm:"size:20" json:"tax_regime"`                       // mype | rer | general
-	Address        string         `gorm:"size:255" json:"address"`
-	Phone          string         `gorm:"size:50" json:"phone"`
-	Email          string         `gorm:"size:255" json:"email"`
-	ServiceStartAt *time.Time     `json:"service_start_at"`
-	CreatedAt      time.Time      `json:"created_at"`
-	UpdatedAt      time.Time      `json:"updated_at"`
-	DeletedAt      gorm.DeletedAt `gorm:"index" json:"-"`
+	InternalCode   string     `gorm:"size:50;not null" json:"code"`
+	Status         string     `gorm:"size:50;not null;default:'activo'" json:"status"` // Estado del cliente
+	TradeName      string     `gorm:"size:255" json:"trade_name"`                      // Nombre comercial (opcional)
+	IgvRate        string     `gorm:"size:10" json:"igv_rate"`                         // 18 | 10.5 (% IGV aplicable); vacío = sin configurar
+	TaxRegime      string     `gorm:"size:20" json:"tax_regime"`                       // mype | rer | general
+	Address        string     `gorm:"size:255" json:"address"`
+	Phone          string     `gorm:"size:50" json:"phone"`
+	Email          string     `gorm:"size:255" json:"email"`
+	ServiceStartAt *time.Time `json:"service_start_at"`
+	// Gerente de la empresa y su fecha de nacimiento (control de cumpleaños del área Administración). La fecha es solo
+	// día/mes/año (columna date); no sale en el JSON de la empresa: se expone por los endpoints que la necesitan.
+	ManagerName      string         `gorm:"size:255" json:"manager_name"`
+	ManagerBirthDate *time.Time     `gorm:"type:date" json:"-"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
+	DeletedAt        gorm.DeletedAt `gorm:"index" json:"-"`
 
 	AccountantUserID *uint `gorm:"index" json:"accountant_user_id,omitempty"`
 	SupervisorUserID *uint `gorm:"index" json:"supervisor_user_id,omitempty"`

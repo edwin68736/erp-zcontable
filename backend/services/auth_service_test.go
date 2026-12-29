@@ -145,7 +145,7 @@ func TestUserService_aplicaLaPoliticaAlCrearYEditar(t *testing.T) {
 		t.Fatal(err)
 	}
 	us := NewUserService()
-	if _, _, err := us.Create("nuevo1", "Nuevo", "", "123456", 1, "", "", "", true); err == nil || !strings.Contains(err.Error(), "demasiado común") {
+	if _, _, err := us.Create("nuevo1", "Nuevo", "", "123456", []uint{1}, "", "", "", true); err == nil || !strings.Contains(err.Error(), "demasiado común") {
 		t.Errorf("crear con contraseña débil debía rechazarse: %v", err)
 	}
 }

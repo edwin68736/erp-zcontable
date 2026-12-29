@@ -31,7 +31,7 @@ type Handler struct {
 	now func() time.Time
 }
 
-// Register monta las rutas sobre un router YA protegido por el JWT del personal y el permiso client_access.manage (lo hace
+// Register monta las rutas sobre un router YA protegido por el JWT del personal y el permiso estudio.client_access.manage (lo hace
 // routes.go con el grupo /api/client-access).
 func Register(r fiber.Router, d *kernel.Deps) {
 	h := &Handler{r: NewReader(d.DB), d: d, now: d.Now}

@@ -9,6 +9,10 @@ export interface FiscalSeriesItem {
   next_number: string;
   active: boolean;
   description?: string;
+  area?: 'contabilidad' | 'administracion';
+  is_default?: boolean;
+  /** Las boletas/facturas de esta serie se envían a SUNAT por el facturador. */
+  sends_to_sunat?: boolean;
 }
 
 export type FiscalSeriesInput = {
@@ -18,10 +22,13 @@ export type FiscalSeriesInput = {
   current_number?: number;
   active?: boolean;
   description?: string;
+  area?: 'contabilidad' | 'administracion';
+  is_default?: boolean;
+  sends_to_sunat?: boolean;
 };
 
 export const fiscalDocumentSeriesService = {
-  async list(params?: { active_only?: boolean; sunat_code?: string }): Promise<FiscalSeriesItem[]> {
+  async list(params?: { active_only?: boolean; sunat_code?: string; area?: string }): Promise<FiscalSeriesItem[]> {
     const res = await client.get<{ data: FiscalSeriesItem[] }>('/fiscal-document-series', { params });
     return res.data?.data ?? [];
   },

@@ -10,6 +10,7 @@ import PageHeading from '../../components/ui/PageHeading';
 import { confirmDialog } from '../../utils/confirmDialog';
 import Alert from '../../components/ui/Alert';
 import { notify } from '../../utils/notify';
+import { AREAS } from '../../navigation/areas';
 
 function setsEqual(a: Set<number>, b: Set<number>): boolean {
   if (a.size !== b.size) return false;
@@ -56,6 +57,9 @@ const RolesAndPermissionsView = () => {
   const canView = auth.hasPermission(P.rbacRolesView);
   const canManage = auth.hasPermission(P.rbacRolesManage);
 
+  // Cada área tiene sus propios roles y su propia matriz de permisos.
+  const [area, setArea] = useState<string>('contabilidad');
+  const areaLabel = useMemo(() => AREAS.find((a) => a.id === area)?.label ?? area, [area]);
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [modules, setModules] = useState<ModuleRow[]>([]);
   const [roleId, setRoleId] = useState<number | null>(null);
@@ -82,22 +86,26 @@ const RolesAndPermissionsView = () => {
   const [defaultSavingId, setDefaultSavingId] = useState<number | null>(null);
 
   const currentRole = useMemo(() => roles.find((r) => r.id === roleId) ?? null, [roles, roleId]);
-  const canEditPermissions = canManage;
+  // El Super usuario lleva todos los permisos de todas las áreas: no se edita desde la matriz de un área.
+  const isAllAreasRole = currentRole?.area === 'todas';
+  const canEditPermissions = canManage && !isAllAreasRole;
 
   const dirty = useMemo(() => !setsEqual(selected, baseline), [selected, baseline]);
 
+  const areaRoles = useMemo(() => roles.filter((r) => r.area === area || r.area === 'todas'), [roles, area]);
   const filteredRoles = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return roles;
-    return roles.filter((r) => r.name.toLowerCase().includes(q));
-  }, [roles, search]);
+    if (!q) return areaRoles;
+    return areaRoles.filter((r) => r.name.toLowerCase().includes(q));
+  }, [areaRoles, search]);
+
 
   const loadListAndCatalog = useCallback(async () => {
-    const [r, m] = await Promise.all([rolesService.list(), rolesService.catalog()]);
+    const [r, m] = await Promise.all([rolesService.list(), rolesService.catalog(area)]);
     setRoles(r);
     setModules(m);
     return r;
-  }, []);
+  }, [area]);
 
   useEffect(() => {
     if (!canView) return;
@@ -109,8 +117,9 @@ const RolesAndPermissionsView = () => {
         const r = await loadListAndCatalog();
         if (cancelled) return;
         setRoleId((prev) => {
-          if (prev && r.some((x) => x.id === prev)) return prev;
-          return r[0]?.id ?? null;
+          const inArea = r.filter((x) => x.area === area || x.area === 'todas');
+          if (prev && inArea.some((x) => x.id === prev)) return prev;
+          return (inArea.find((x) => x.area === area) ?? inArea[0])?.id ?? null;
         });
       } catch (e) {
         console.error(e);
@@ -146,6 +155,19 @@ const RolesAndPermissionsView = () => {
       cancelled = true;
     };
   }, [roleId, canView]);
+
+  const trySelectArea = useCallback(
+    async (next: string) => {
+      if (next === area) return;
+      if (dirty) {
+        const ok = await confirmDialog({ message: 'Tiene cambios sin guardar en los permisos. ¿Descartar y cambiar de área?', confirmLabel: 'Descartar cambios', danger: true });
+        if (!ok) return;
+      }
+      setSearch('');
+      setArea(next);
+    },
+    [area, dirty],
+  );
 
   const trySelectRole = useCallback(
     async (id: number) => {
@@ -288,6 +310,7 @@ const RolesAndPermissionsView = () => {
       const created = await rolesService.clone(cloneSource.id, {
         name: cloneName.trim(),
         description: cloneDesc.trim(),
+        area,
       });
       const list = await rolesService.list();
       setRoles(list);
@@ -311,7 +334,7 @@ const RolesAndPermissionsView = () => {
       setDeleteTarget(null);
       setRoleId((prev) => {
         if (prev !== deleteTarget.id) return prev;
-        return list[0]?.id ?? null;
+        return list.find((x) => x.area === area)?.id ?? null;
       });
       notify.success('Rol eliminado');
     } catch (e) {
@@ -344,7 +367,7 @@ const RolesAndPermissionsView = () => {
     <div className="space-y-3 pt-1 max-w-[1400px] mx-auto w-full px-1 sm:px-0">
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
-          <PageHeading hint="Administre roles del estudio y la matriz de permisos por módulo. Los cambios en permisos aplican al instante en la API.">Roles y permisos</PageHeading>
+          <PageHeading hint="Cada área tiene sus propios roles y permisos. Un usuario tiene a lo sumo un rol por área. Los cambios en permisos aplican al instante en la API.">Roles y permisos</PageHeading>
         </div>
         <Link to="/users" className="text-sm font-medium text-primary-800 hover:underline shrink-0">
           <i className="fas fa-arrow-left mr-1" /> Volver a usuarios
@@ -355,12 +378,34 @@ const RolesAndPermissionsView = () => {
         <Alert variant="error">{listError}</Alert>
       ) : null}
 
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Áreas">
+        {AREAS.map((a) => (
+          <button
+            key={a.id}
+            type="button"
+            role="tab"
+            aria-selected={a.id === area}
+            onClick={() => void trySelectArea(a.id)}
+            className={`px-4 py-2 rounded-xl text-sm font-semibold border transition-colors ${
+              a.id === area
+                ? 'bg-primary-700 text-white border-primary-700 shadow-sm'
+                : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            {a.label}
+            <span className={`ml-2 text-2xs font-bold ${a.id === area ? 'text-white/80' : 'text-slate-400'}`}>
+              {roles.filter((r) => r.area === a.id).length}
+            </span>
+          </button>
+        ))}
+      </div>
+
       <div className="flex flex-col lg:flex-row gap-4 lg:items-stretch min-h-[min(70vh,720px)]">
         {/* Panel izquierdo — roles */}
         <aside className="w-full lg:w-auto lg:max-w-[min(100%,20rem)] shrink-0 self-start flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden max-h-[42vh] lg:max-h-none lg:min-h-[520px]">
           <div className="p-3 border-b border-slate-100 bg-slate-50/90 space-y-2 w-full lg:w-max min-w-[12rem]">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Roles</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Roles de {areaLabel}</span>
               {canManage ? (
                 <button
                   type="button"
@@ -492,7 +537,7 @@ const RolesAndPermissionsView = () => {
                     <div className="flex items-center gap-4 shrink-0 text-sm" aria-label="Resumen del rol">
                       <span className="inline-flex items-center gap-1.5 text-slate-600">
                         <span className="text-2xs font-semibold uppercase tracking-wide text-slate-400">Permisos</span>
-                        <span className="font-bold text-slate-900 tabular-nums">{selected.size}</span>
+                        <span className="font-bold text-slate-900 tabular-nums">{isAllAreasRole ? 'Todos' : selected.size}</span>
                       </span>
                       <span className="h-4 w-px bg-slate-200" aria-hidden />
                       <span className="inline-flex items-center gap-1.5 text-slate-600">
@@ -507,6 +552,13 @@ const RolesAndPermissionsView = () => {
                     <p className="text-sm text-slate-400 italic">Sin descripción.</p>
                   )}
                 </div>
+
+                {isAllAreasRole ? (
+                  <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                    <i className="fas fa-lock mr-2" />
+                    El Super usuario tiene todos los permisos de todas las áreas; no se edita desde la matriz.
+                  </p>
+                ) : null}
 
                 {dirty && canEditPermissions ? (
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-950">
@@ -660,6 +712,7 @@ const RolesAndPermissionsView = () => {
         role={modalRole}
         saving={modalSaving}
         error={modalError}
+        area={area}
         onClose={() => {
           if (!modalSaving) {
             setModalMode(null);

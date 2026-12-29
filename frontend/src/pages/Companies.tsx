@@ -211,7 +211,7 @@ const Companies = () => {
       setTeamLoading(true);
       const [c, list] = await Promise.all([
         companiesService.get(company.id),
-        isAdmin ? usersService.list() : Promise.resolve([] as User[]),
+        isAdmin ? usersService.directory() : Promise.resolve([] as User[]),
       ]);
       setTeamCompany(c);
       setTeamUsers(list);

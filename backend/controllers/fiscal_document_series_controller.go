@@ -2,7 +2,9 @@ package controllers
 
 import (
 	"strconv"
+	"strings"
 
+	"miappfiber/middleware"
 	"miappfiber/services"
 
 	"github.com/gofiber/fiber/v3"
@@ -19,7 +21,12 @@ func NewFiscalDocumentSeriesController() *FiscalDocumentSeriesController {
 func (ctrl *FiscalDocumentSeriesController) ListAPI(c fiber.Ctx) error {
 	activeOnly := c.Query("active_only", "") == "1" || c.Query("active_only", "") == "true"
 	sunat := c.Query("sunat_code", "")
-	list, err := ctrl.svc.List(activeOnly, sunat)
+	// Área pedida; sin ella, solo las áreas en las que el usuario tiene permiso (ver middleware.ScopedArea).
+	area := strings.TrimSpace(c.Query("area", ""))
+	if area == "" {
+		area = middleware.ScopedArea(c)
+	}
+	list, err := ctrl.svc.List(activeOnly, sunat, area)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -34,6 +41,9 @@ func (ctrl *FiscalDocumentSeriesController) ListAPI(c fiber.Ctx) error {
 			"next_number":     services.NextCorrelativePreview(&s),
 			"active":          s.Active,
 			"description":     s.Description,
+			"area":            s.Area,
+			"is_default":      s.IsDefault,
+			"sends_to_sunat":  s.SendsToSunat,
 			"created_at":      s.CreatedAt,
 			"updated_at":      s.UpdatedAt,
 		})
@@ -60,6 +70,9 @@ func (ctrl *FiscalDocumentSeriesController) GetAPI(c fiber.Ctx) error {
 			"next_number":    services.NextCorrelativePreview(row),
 			"active":         row.Active,
 			"description":    row.Description,
+			"area":           row.Area,
+			"is_default":     row.IsDefault,
+			"sends_to_sunat": row.SendsToSunat,
 		},
 	})
 }

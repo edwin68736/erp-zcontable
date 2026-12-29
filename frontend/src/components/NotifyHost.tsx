@@ -60,7 +60,7 @@ const NotifyHost = () => {
 
   return (
     <div
-      className="fixed inset-0 z-dialog flex items-center justify-center bg-slate-900/50 p-4"
+      className="fixed inset-0 z-toast flex items-center justify-center bg-slate-900/50 p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && canDismiss) dismiss();
       }}

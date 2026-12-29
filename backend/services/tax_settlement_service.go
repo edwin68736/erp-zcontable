@@ -254,6 +254,11 @@ func (s *TaxSettlementService) validateLine(in TaxSettlementLineInput) error {
 	if in.LineType == models.TaxSettlementLineDocRef && (in.DocumentID == nil || *in.DocumentID == 0) {
 		return errors.New("línea document_ref requiere document_id")
 	}
+	if in.ProductID != nil && *in.ProductID != 0 {
+		if err := EnsureProductsInArea([]uint{*in.ProductID}, models.ProductAreaContabilidad); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -16,7 +16,7 @@ const TABS: { id: TabId; label: string }[] = [
 
 /**
  * Estudio → App de clientes: lo que la app Android «ZContable Clientes» muestra y que no sale del resto del ERP (horario,
- * WhatsApp, equipo, cuentas de pago y comunicados). La ruta exige el permiso client_access.manage; el servidor lo valida.
+ * WhatsApp, equipo, cuentas de pago y comunicados). La ruta exige el permiso estudio.client_access.manage; el servidor lo valida.
  * Los accesos de cada cliente (usuarios y claves) se gestionan en la ficha de cada empresa, pestaña «Accesos de clientes».
  */
 const ClientAppSettings = () => {

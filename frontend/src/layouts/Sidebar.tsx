@@ -3,17 +3,15 @@ import { createPortal } from 'react-dom';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   HOME_LINK,
-  STUDIO_SECTION,
   filterSidebarEntries,
   getVisibleOperationalModules,
-  isSidebarLinkVisible,
-  isStudioSectionVisible,
   resolveSidebarModuleIdFromPathname,
   type OperationalModuleConfig,
   type SidebarAccordionId,
   type SidebarLinkItem,
   type SidebarModuleEntry,
 } from '../navigation/sidebarConfig';
+import { getArea, permissionsLoaded, resolveCurrentArea } from '../navigation/areas';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -85,12 +83,34 @@ const CollapsedFlyout = ({
   );
 };
 
+/** true desde el ancho `lg` de Tailwind (1024px): ahí se ve el menú de escritorio; debajo, el menú tipo celular. */
+function useIsDesktop(): boolean {
+  const query = '(min-width: 1024px)';
+  const [matches, setMatches] = useState(() => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : true));
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mql = window.matchMedia(query);
+    const onChange = () => setMatches(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+  return matches;
+}
+
 const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
   const location = useLocation();
+  const isDesktop = useIsDesktop();
+  /** El submenú flotante es solo del menú de escritorio colapsado; en pantallas angostas (menú tipo celular) no existe. */
+  const showFlyout = isCollapsed && isDesktop;
   const [, setPermissionsTick] = useState(0);
-  const visibleOperationalModules = getVisibleOperationalModules();
-  const studioVisible = isStudioSectionVisible();
-  const studioItems = STUDIO_SECTION.items.filter((l) => isSidebarLinkVisible(l));
+  // Cada área tiene sus propios módulos (Estudio es un área más, con los suyos).
+  const currentAreaId = resolveCurrentArea(location.pathname);
+  const currentArea = currentAreaId ? getArea(currentAreaId) : null;
+  const visibleOperationalModules = getVisibleOperationalModules(
+    currentArea ? currentArea.moduleIds : permissionsLoaded() ? [] : undefined,
+  );
+  const homeTo = currentArea?.home ?? HOME_LINK.to;
 
   /** Módulo dueño de la ruta actual: el header del módulo se marca activo aunque su acordeón esté cerrado. */
   const activeModuleId = resolveSidebarModuleIdFromPathname(location.pathname);
@@ -123,14 +143,14 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
   useEffect(() => {
     if (openModuleId === null) return;
     const opsVisible = visibleOperationalModules.some((m) => m.id === openModuleId);
-    const studioOk = openModuleId === STUDIO_SECTION.id && studioVisible;
-    if (!opsVisible && !studioOk) {
-      setOpenModuleId(visibleOperationalModules[0]?.id ?? (studioVisible ? STUDIO_SECTION.id : null));
+    if (!opsVisible) {
+      // Con el menú colapsado un módulo abierto sería un submenú flotante sobre la pantalla: no se abre solo.
+      setOpenModuleId(isCollapsed ? null : (visibleOperationalModules[0]?.id ?? null));
     }
-  }, [openModuleId, visibleOperationalModules, studioVisible]);
+  }, [openModuleId, visibleOperationalModules, isCollapsed]);
 
   useEffect(() => {
-    if (!isCollapsed || openModuleId === null) return;
+    if (!showFlyout || openModuleId === null) return;
     const handle = (e: MouseEvent) => {
       const el = asideRef.current;
       if (!el || el.contains(e.target as Node) || flyoutRef.current?.contains(e.target as Node)) return;
@@ -138,7 +158,7 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
     };
     document.addEventListener('mousedown', handle);
     return () => document.removeEventListener('mousedown', handle);
-  }, [isCollapsed, openModuleId]);
+  }, [showFlyout, openModuleId]);
 
   const toggleModule = useCallback((id: SidebarAccordionId) => {
     setOpenModuleId((prev) => (prev === id ? null : id));
@@ -228,15 +248,6 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
     );
   };
 
-  const renderStudioEntries = (variant: LinkVariant, onNavigate?: () => void) => {
-    if (studioItems.length === 0) return null;
-    return (
-      <div className="space-y-1">
-        {studioItems.map((link) => renderNavLink(link, STUDIO_SECTION.label, variant, onNavigate))}
-      </div>
-    );
-  };
-
   const moduleHeaderButton = (
     mod: OperationalModuleConfig,
     opts: { showLabel: boolean; moduleIndex: number },
@@ -284,7 +295,7 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
           ) : null}
         </button>
 
-        {isCollapsed && isOpenMod ? (
+        {showFlyout && isOpenMod ? (
           <CollapsedFlyout anchor={anchorRefs.current[mod.id] ?? null} label={mod.label} flyoutRef={flyoutRef}>
             <div className="custom-scrollbar max-h-[min(70vh,24rem)] overflow-y-auto pr-1">
               <div className="rounded-xl border border-white/15 bg-white/[0.16] px-1 py-1 backdrop-blur-sm">
@@ -303,66 +314,6 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
     );
   };
 
-  const studioHeaderButton = (opts: { showLabel: boolean; moduleIndex: number }) => {
-    const { showLabel, moduleIndex } = opts;
-    const id = STUDIO_SECTION.id as SidebarAccordionId;
-    const isOpenMod = openModuleId === id;
-    const isRouteActive = activeModuleId === id;
-    const topPad =
-      moduleIndex > 0 ? (isCollapsed ? 'mt-2 pt-2 border-t border-white/10' : 'mt-3 pt-3 border-t border-white/10') : '';
-
-    return (
-      <div key={STUDIO_SECTION.id} ref={(el) => { anchorRefs.current[STUDIO_SECTION.id] = el; }} className={`relative ${topPad}`}>
-        <button
-          type="button"
-          className={`flex w-full items-center rounded-2xl text-left transition-colors ${
-            showLabel ? 'gap-3 px-4 py-2.5' : 'justify-center px-3 py-2.5'
-          } ${isRouteActive ? ACTIVE_NAV_CLASS : `hover:bg-white/10 ${isOpenMod ? 'bg-white/10' : ''}`}`}
-          onClick={() => toggleModule(id)}
-          aria-expanded={isOpenMod}
-          title={showLabel ? undefined : STUDIO_SECTION.label}
-        >
-          <span
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg ${
-              isRouteActive ? `bg-primary-50 ${ACTIVE_ICON_CLASS}` : 'bg-white/10 text-white/90'
-            }`}
-          >
-            <i className={STUDIO_SECTION.icon} aria-hidden />
-          </span>
-          {showLabel ? (
-            <>
-              <span
-                className={`min-w-0 flex-1 truncate text-sm font-semibold ${
-                  isRouteActive ? ACTIVE_ICON_CLASS : 'text-white/95'
-                }`}
-              >
-                {STUDIO_SECTION.label}
-              </span>
-              <i
-                className={`fas fa-chevron-down shrink-0 text-xs transition-transform duration-200 ${
-                  isRouteActive ? `${ACTIVE_ICON_CLASS} opacity-60` : 'text-white/50'
-                } ${isOpenMod ? '-rotate-180' : ''}`}
-                aria-hidden
-              />
-            </>
-          ) : null}
-        </button>
-
-        {isCollapsed && isOpenMod ? (
-          <CollapsedFlyout anchor={anchorRefs.current[STUDIO_SECTION.id] ?? null} label={STUDIO_SECTION.label} flyoutRef={flyoutRef}>
-            {renderStudioEntries('desktop-flyout')}
-          </CollapsedFlyout>
-        ) : null}
-
-        {!isCollapsed && isOpenMod ? (
-          <div className="mt-1 rounded-xl border border-white/15 bg-white/[0.16] px-1 py-1 backdrop-blur-sm">
-            {renderStudioEntries('desktop-expanded')}
-          </div>
-        ) : null}
-      </div>
-    );
-  };
-
   const homeLinkClass = ({ isActive }: { isActive: boolean }) => {
     const base =
       'group flex items-center gap-3 rounded-2xl text-[13px] leading-snug transition-all duration-200 mb-2';
@@ -372,7 +323,7 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
 
   const renderHomeLink = (variant: LinkVariant, onNavigate?: () => void) => (
     <NavLink
-      to={HOME_LINK.to}
+      to={homeTo}
       end={HOME_LINK.exact}
       title={HOME_LINK.label}
       onClick={onNavigate}
@@ -419,9 +370,6 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
       {visibleOperationalModules.map((mod, idx) =>
         moduleHeaderButton(mod, { showLabel: !isCollapsed, moduleIndex: idx }),
       )}
-      {studioVisible
-        ? studioHeaderButton({ showLabel: !isCollapsed, moduleIndex: visibleOperationalModules.length })
-        : null}
     </nav>
   );
 
@@ -454,37 +402,6 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
     );
   };
 
-  const mobileStudioBlock = () => {
-    if (studioItems.length === 0) return null;
-    const id = STUDIO_SECTION.id as SidebarAccordionId;
-    const isOpenMod = openModuleId === id;
-
-    return (
-      <div className="rounded-xl border border-white/10 bg-white/5 overflow-hidden">
-        <button
-          type="button"
-          className="flex w-full items-center gap-3 px-3 py-3 text-left"
-          onClick={() => toggleModule(id)}
-          aria-expanded={isOpenMod}
-        >
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/10 text-white/90">
-            <i className={STUDIO_SECTION.icon} aria-hidden />
-          </span>
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white/95">{STUDIO_SECTION.label}</span>
-          <i
-            className={`fas fa-chevron-down text-xs text-white/50 transition-transform ${isOpenMod ? '-rotate-180' : ''}`}
-            aria-hidden
-          />
-        </button>
-        {isOpenMod ? (
-          <div className="border-t border-white/10 bg-white/10 px-2 py-2 backdrop-blur-sm">
-            {renderStudioEntries('mobile', onClose)}
-          </div>
-        ) : null}
-      </div>
-    );
-  };
-
   return (
     <>
       <aside
@@ -498,8 +415,8 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
             to="/"
             end
             className="flex w-full max-w-[150px] justify-center"
-            title="ZContable"
-            aria-label="Inicio"
+            title="Cambiar de área"
+            aria-label="Cambiar de área"
           >
             <img src="/logo_side.png" alt="ZContable" className="h-auto w-full max-w-[150px] object-contain" />
           </NavLink>
@@ -525,7 +442,7 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
             end
             onClick={onClose}
             className="flex max-w-[150px] w-full justify-center"
-            aria-label="Inicio"
+            aria-label="Cambiar de área"
           >
             <img src="/logo_side.png" alt="ZContable" className="h-auto w-full max-w-[150px] object-contain" />
           </NavLink>
@@ -539,13 +456,14 @@ const Sidebar = ({ isOpen, onClose, isCollapsed }: SidebarProps) => {
           </button>
         </div>
         <nav className="custom-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden py-4 pl-3 pr-1">
-          <div className="mb-3 px-1">{renderHomeLink('mobile', onClose)}</div>
+          <div className="mb-3 px-1">
+            {renderHomeLink('mobile', onClose)}
+          </div>
           {visibleOperationalModules.length > 0 ? (
             <p className="mb-2 px-1 text-2xs font-bold uppercase tracking-[0.14em] text-white/40">Módulos</p>
           ) : null}
           <div className="flex flex-col gap-2">
             {visibleOperationalModules.map((mod) => mobileModuleBlock(mod))}
-            {mobileStudioBlock()}
           </div>
           <div className="my-4 border-t border-white/10" />
           <NavLink

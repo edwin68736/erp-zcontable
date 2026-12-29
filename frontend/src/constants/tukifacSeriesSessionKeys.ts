@@ -1,5 +1,5 @@
 /** Caché de series locales (sessionStorage). */
-export const FISCAL_SERIES_SESSION_KEY = 'miweb_fiscal_document_series_v1';
+export const FISCAL_SERIES_SESSION_KEY = 'miweb_fiscal_document_series_v2';
 /** @deprecated */
 export const TUKIFAC_DOC_SERIES_SESSION_KEY = FISCAL_SERIES_SESSION_KEY;
 /** @deprecated */

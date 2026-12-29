@@ -3,6 +3,7 @@ package services
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -63,9 +64,45 @@ func roleByID(db *gorm.DB, id uint) (*models.Role, error) {
 	return &r, nil
 }
 
+// rolesForUser valida y carga los roles de un usuario: existen, a lo sumo UNO por área, y el Super usuario (sin área) va
+// solo. Devuelve los roles en el orden pedido.
+func rolesForUser(db *gorm.DB, roleIDs []uint) ([]models.Role, error) {
+	var roles []models.Role
+	seenID := map[uint]bool{}
+	perArea := map[string]string{}
+	for _, id := range roleIDs {
+		if id == 0 || seenID[id] {
+			continue
+		}
+		seenID[id] = true
+		role, err := roleByID(db, id)
+		if err != nil {
+			return nil, errors.New("rol inválido")
+		}
+		if role.Area != "" && role.Area != rbac.AreaTodas {
+			if other, dup := perArea[role.Area]; dup {
+				return nil, fmt.Errorf("un usuario solo puede tener un rol por área: ya tiene «%s» en %s, y se pidió también «%s»", other, role.Area, role.Name)
+			}
+			perArea[role.Area] = role.Name
+		}
+		roles = append(roles, *role)
+	}
+	if len(roles) == 0 {
+		return nil, errors.New("elija al menos un rol")
+	}
+	if len(roles) > 1 {
+		for _, r := range roles {
+			if r.Area == rbac.AreaTodas {
+				return nil, errors.New("el rol «" + r.Name + "» ya da acceso a todas las áreas: no se combina con otros roles")
+			}
+		}
+	}
+	return roles, nil
+}
+
 // Create devuelve el usuario y, si se generó contraseña aleatoria, su texto en claro (solo para mostrar una vez).
-// roleID: rol RBAC (tabla roles). Obligatorio (>0).
-func (s *UserService) Create(username, name, emailStr, password string, roleID uint, dni, phone, address string, active bool) (*models.User, string, error) {
+// roleIDs: roles RBAC (tabla roles), a lo sumo uno por área; si viene vacío se usa el rol predeterminado.
+func (s *UserService) Create(username, name, emailStr, password string, roleIDs []uint, dni, phone, address string, active bool) (*models.User, string, error) {
 	username = strings.TrimSpace(username)
 	name = strings.TrimSpace(name)
 	emailStr = strings.TrimSpace(emailStr)
@@ -110,16 +147,16 @@ func (s *UserService) Create(username, name, emailStr, password string, roleID u
 		}
 	}
 
-	if roleID == 0 {
+	if len(roleIDs) == 0 {
 		def, err := NewRoleService().GetDefaultRole()
 		if err != nil {
 			return nil, "", err
 		}
-		roleID = def.ID
+		roleIDs = []uint{def.ID}
 	}
-	role, err := roleByID(database.DB, roleID)
+	roles, err := rolesForUser(database.DB, roleIDs)
 	if err != nil {
-		return nil, "", errors.New("rol inválido")
+		return nil, "", err
 	}
 
 	u := &models.User{
@@ -129,9 +166,9 @@ func (s *UserService) Create(username, name, emailStr, password string, roleID u
 		Active:   active,
 		// La contraseña la eligió quien crea la cuenta (o se generó sola): la persona la cambia al entrar.
 		MustChangePassword: true,
-		DNI:      dni,
-		Phone:    phone,
-		Address:  address,
+		DNI:                dni,
+		Phone:              phone,
+		Address:            address,
 	}
 	if err := u.SetPassword(password); err != nil {
 		return nil, "", err
@@ -139,7 +176,7 @@ func (s *UserService) Create(username, name, emailStr, password string, roleID u
 	if err := database.DB.Create(u).Error; err != nil {
 		return nil, "", err
 	}
-	if err := database.DB.Model(u).Association("Roles").Replace([]models.Role{*role}); err != nil {
+	if err := database.DB.Model(u).Association("Roles").Replace(roles); err != nil {
 		return nil, "", err
 	}
 	Authz().InvalidateUser(u.ID)
@@ -150,7 +187,7 @@ func (s *UserService) Create(username, name, emailStr, password string, roleID u
 }
 
 // Update actualiza datos del usuario. Si roleID > 0, reemplaza los roles RBAC por ese único rol.
-func (s *UserService) Update(id uint, username, name, emailStr, password string, roleID *uint, active *bool, dni, phone, address *string) (*models.User, error) {
+func (s *UserService) Update(id uint, username, name, emailStr, password string, roleIDs []uint, active *bool, dni, phone, address *string) (*models.User, error) {
 	u, err := s.GetByID(id)
 	if err != nil {
 		return nil, err
@@ -219,12 +256,12 @@ func (s *UserService) Update(id uint, username, name, emailStr, password string,
 		return nil, err
 	}
 
-	if roleID != nil && *roleID > 0 {
-		role, err := roleByID(database.DB, *roleID)
+	if roleIDs != nil {
+		roles, err := rolesForUser(database.DB, roleIDs)
 		if err != nil {
-			return nil, errors.New("rol inválido")
+			return nil, err
 		}
-		if err := database.DB.Model(u).Association("Roles").Replace([]models.Role{*role}); err != nil {
+		if err := database.DB.Model(u).Association("Roles").Replace(roles); err != nil {
 			return nil, err
 		}
 		Authz().InvalidateUser(u.ID)
