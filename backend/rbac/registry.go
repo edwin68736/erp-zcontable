@@ -205,6 +205,12 @@ var registryDefs = []PermDef{
 	{BooksLoan, ModAdministracion, "Archivos contables", "Entregar libros a los clientes y registrar su devolución"},
 	{BooksCatalog, ModAdministracion, "Archivos contables", "Administrar los tipos de libro"},
 
+	{IncorporationView, ModAdministracion, "Constitución de empresas", "Ver los expedientes de constitución de empresas"},
+	{IncorporationManage, ModAdministracion, "Constitución de empresas", "Abrir y editar expedientes de constitución, y marcarlos como abandonados"},
+	{IncorporationSupervise, ModAdministracion, "Constitución de empresas", "Anular y reabrir expedientes de constitución"},
+	{IncorporationCatalog, ModAdministracion, "Constitución de empresas", "Administrar las notarías y los catálogos de constitución"},
+	{IncorporationFinance, ModAdministracion, "Constitución de empresas", "Ver márgenes y resultados de constitución y editar el tarifario"},
+
 	// Ventas de Administración (permisos propios; los de Contabilidad son otros).
 	{AdminSalesEmit, ModAdministracion, "Ventas", "Emitir comprobante (venta rápida)"},
 	{AdminSalesHistory, ModAdministracion, "Ventas", "Historial de ventas emitidas (las propias)"},
@@ -244,7 +250,7 @@ func SystemRoleCodes() []string {
 	return []string{
 		RoleSuperusuario, RoleAdministrador, RoleSupervisor, RoleContador,
 		RoleAsistente, RoleAnalista, RoleGerencia, RoleEmisorComprobantes,
-		RoleAdminEncargadoArchivos, RoleAdminAdministrador, RoleAdminGerencia,
+		RoleAdminEncargadoArchivos, RoleAdminAdministrador, RoleAdminGerencia, RoleAdminConstitucion, RoleAdminSupervisorConst,
 		RoleEstudioAdministrador, RoleEstudioFacturacion,
 	}
 }
@@ -270,6 +276,7 @@ var supervisorDeny = []string{
 // contadorDeny lo que NO tiene Contador (además de todo el módulo supervisores, ver contadorCodes).
 var contadorDeny = []string{
 	AccessStudio, AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog,
+	IncorporationView, IncorporationManage, IncorporationSupervise, IncorporationCatalog, IncorporationFinance,
 	UsersView, UsersCreate, UsersUpdate, UsersDelete,
 	RBACRolesView, RBACRolesManage, RBACPermissionsCatalog,
 	SettingsFirmView, SettingsFirmUpdate, SettingsFirmUploadLogo, SettingsFirmUploadBankLogo, SettingsFirmUploadPaymentQR,
@@ -404,7 +411,8 @@ func administradorCodes() []string {
 func gerenciaSupervisorCodes() []string {
 	deny := append([]string(nil), supervisorDeny...)
 	deny = append(deny, FinanceSunatDueDatesManage, SupervisorsPdt621ReceiveAny, SecurityEventsView, SecurityDevicesManage, ClientAccessManage,
-		AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog)
+		AdminCalendarView, AdminCalendarManage, AdminBirthdaysView, BooksView, BooksManage, BooksLoan, BooksCatalog,
+		IncorporationView, IncorporationManage, IncorporationSupervise, IncorporationCatalog, IncorporationFinance)
 	return codesExcept(deny)
 }
 
@@ -450,6 +458,10 @@ func rolePermissionCodesRaw(roleCode string) []string {
 		return append([]string(nil), emisorCodes...)
 	case RoleAdminEncargadoArchivos:
 		return adminEncargadoArchivosCodes()
+	case RoleAdminConstitucion:
+		return adminConstitucionCodes()
+	case RoleAdminSupervisorConst:
+		return adminSupervisorConstCodes()
 	case RoleAdminAdministrador:
 		return adminAdministradorCodes()
 	case RoleAdminGerencia:

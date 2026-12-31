@@ -19,7 +19,13 @@ type NewDebtInput struct {
 	Description      string  `json:"description"`
 	Amount           float64 `json:"amount"`
 	AccountingPeriod string  `json:"accounting_period"` // AAAA-MM; vacío = el de la liquidación o el mes del pago
+	// ProductID: producto o servicio del catálogo del que viene la deuda (opcional). Con él, Amount es el total de la línea
+	// (cantidad × precio unitario) y la deuda queda con ese ítem enlazado al producto.
+	ProductID *uint   `json:"product_id,omitempty"`
+	Quantity  float64 `json:"quantity,omitempty"` // solo con ProductID; vacío = 1
 }
+
+const maxNewDebtQuantity = 100000
 
 const (
 	maxNewDebtsPerPayment = 10
@@ -64,6 +70,18 @@ func validateNewDebtLines(lines []PaymentAllocationInput) error {
 		if l.NewDebt.Amount <= 0 {
 			return errors.New("la nueva deuda requiere un monto mayor a 0")
 		}
+		if l.NewDebt.ProductID != nil {
+			if *l.NewDebt.ProductID == 0 {
+				l.NewDebt.ProductID = nil
+			} else {
+				if l.NewDebt.Quantity <= 0 {
+					l.NewDebt.Quantity = 1
+				}
+				if l.NewDebt.Quantity > maxNewDebtQuantity {
+					return errors.New("la cantidad del producto es demasiado grande")
+				}
+			}
+		}
 		if l.NewDebt.AccountingPeriod != "" {
 			if _, err := time.Parse("2006-01", l.NewDebt.AccountingPeriod); err != nil {
 				return errors.New("el periodo de la nueva deuda debe tener el formato AAAA-MM")
@@ -96,6 +114,11 @@ func (s *PaymentService) createNewDebtsTx(tx *gorm.DB, companyID uint, taxSettle
 		}
 		if err != nil {
 			return nil, err
+		}
+		if nd.ProductID != nil {
+			if err := linkNewDebtProductTx(tx, docID, nd); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, PaymentAllocationInput{DocumentID: docID, Amount: nd.Amount})
 	}
@@ -134,4 +157,29 @@ func createManualDebtTx(tx *gorm.DB, companyID uint, date time.Time, nd *NewDebt
 		return 0, err
 	}
 	return doc.ID, nil
+}
+
+// linkNewDebtProductTx enlaza la deuda recién creada con el producto del catálogo: su ítem queda con el producto, la cantidad y el
+// precio unitario (monto ÷ cantidad). Si la deuda no tiene ítem (las de liquidación nacen sin él) se crea uno.
+func linkNewDebtProductTx(tx *gorm.DB, docID uint, nd *NewDebtInput) error {
+	var prod models.Product
+	if err := tx.Select("id").First(&prod, *nd.ProductID).Error; err != nil {
+		return errors.New("el producto del catálogo no existe")
+	}
+	qty := nd.Quantity
+	if qty <= 0 {
+		qty = 1
+	}
+	unit := math.Round(nd.Amount/qty*100) / 100
+	var item models.DocumentItem
+	err := tx.Where("document_id = ?", docID).Order("sort_order, id").First(&item).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return tx.Create(&models.DocumentItem{DocumentID: docID, ProductID: nd.ProductID, Description: nd.Description, Quantity: qty, UnitPrice: unit, Amount: nd.Amount}).Error
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Model(&models.DocumentItem{}).Where("id = ?", item.ID).Updates(map[string]any{
+		"product_id": *nd.ProductID, "quantity": qty, "unit_price": unit, "amount": nd.Amount,
+	}).Error
 }

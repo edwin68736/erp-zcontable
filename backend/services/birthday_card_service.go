@@ -31,6 +31,9 @@ type BirthdayCardTemplate struct {
 // BirthdayCardData es lo que recibe la pantalla: la plantilla guardada (nil si aún no se personalizó) y los datos
 // del estudio que la tarjeta necesita.
 type BirthdayCardData struct {
+	// Design: el diseño libre guardado por el editor (nil si el estudio aún no lo usó).
+	Design *CardDesign `json:"design"`
+	// Template: el diseño antiguo de plantilla fija; solo se devuelve si no hay Design, para convertirlo al abrir el editor.
 	Template      *BirthdayCardTemplate `json:"template"`
 	BackgroundURL string                `json:"background_url"`
 	LogoURL       string                `json:"logo_url"`
@@ -91,30 +94,37 @@ func (s *BirthdayCardService) Get() (*BirthdayCardData, error) {
 	}
 	out := &BirthdayCardData{BackgroundURL: cfg.BirthdayCardBgURL, LogoURL: cfg.LogoURL, FirmName: cfg.Name}
 	if raw := strings.TrimSpace(cfg.BirthdayCardTemplateJSON); raw != "" {
-		var t BirthdayCardTemplate
-		if json.Unmarshal([]byte(raw), &t) == nil && t.Validate() == nil {
-			out.Template = &t
+		var head struct {
+			Version int `json:"version"`
+		}
+		if json.Unmarshal([]byte(raw), &head) == nil && head.Version == cardDesignVersion {
+			var d CardDesign
+			if json.Unmarshal([]byte(raw), &d) == nil && d.Validate() == nil {
+				out.Design = &d
+			}
+		} else {
+			var t BirthdayCardTemplate
+			if json.Unmarshal([]byte(raw), &t) == nil && t.Validate() == nil {
+				out.Template = &t
+			}
 		}
 	}
 	return out, nil
 }
 
-// Save valida y guarda la plantilla global.
-func (s *BirthdayCardService) Save(t BirthdayCardTemplate) (*BirthdayCardData, error) {
-	if err := t.Validate(); err != nil {
+// SaveDesign valida y guarda el diseño global de la tarjeta.
+func (s *BirthdayCardService) SaveDesign(d CardDesign) (*BirthdayCardData, error) {
+	if err := d.Validate(); err != nil {
 		return nil, err
 	}
-	if t.Design == "custom" {
-		cfg, err := NewConfigService().GetFirmConfig()
-		if err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(cfg.BirthdayCardBgURL) == "" {
-			return nil, errors.New("suba primero la imagen de fondo propia o elija uno de los diseños")
-		}
-	}
-	raw, err := json.Marshal(t)
+	raw, err := json.Marshal(d)
 	if err != nil {
+		return nil, err
+	}
+	if len(raw) > cardMaxJSONBytes {
+		return nil, errors.New("el diseño es demasiado grande")
+	}
+	if _, err := NewConfigService().GetFirmConfig(); err != nil { // garantiza que exista el registro
 		return nil, err
 	}
 	if err := database.DB.Model(&firmConfigRow{}).Where("1 = 1").Update("birthday_card_template_json", string(raw)).Error; err != nil {

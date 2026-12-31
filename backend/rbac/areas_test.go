@@ -48,9 +48,9 @@ func TestAreas_clasificacionInicial(t *testing.T) {
 	if AreaOf("no.existe") != "" {
 		t.Error("un código inexistente no tiene área")
 	}
-	// Administración: sus 7 permisos de siempre más los 13 propios de ventas y productos.
-	if n := len(CodesOfArea(AreaAdministracion)); n != 20 {
-		t.Errorf("Administración tiene %d permisos, esperados 20", n)
+	// Administración: sus 7 permisos de siempre, los 13 propios de ventas y productos y los 4 de constitución de empresas.
+	if n := len(CodesOfArea(AreaAdministracion)); n != 25 {
+		t.Errorf("Administración tiene %d permisos, esperados 25", n)
 	}
 }
 
@@ -117,6 +117,38 @@ func TestRoles_quienImprimeTieneElMembrete(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("el rol %s debía poder ver el membrete del estudio", rc)
+		}
+	}
+}
+
+// Constitución de empresas: el asistente edita pero no anula ni reabre; el supervisor sí y administra notarías; Contabilidad no entra.
+func TestRoles_constitucionDeEmpresas(t *testing.T) {
+	has := func(role, code string) bool {
+		for _, c := range RolePermissionCodes(role) {
+			if c == code {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(RoleAdminConstitucion, IncorporationView) || !has(RoleAdminConstitucion, IncorporationManage) {
+		t.Error("el asistente de constitución debe ver y editar expedientes")
+	}
+	if has(RoleAdminConstitucion, IncorporationSupervise) || has(RoleAdminConstitucion, IncorporationCatalog) {
+		t.Error("el asistente de constitución no anula, reabre ni administra notarías")
+	}
+	if !has(RoleAdminSupervisorConst, IncorporationSupervise) || !has(RoleAdminSupervisorConst, IncorporationCatalog) {
+		t.Error("el supervisor de constitución anula, reabre y administra notarías")
+	}
+	if has(RoleAdminConstitucion, IncorporationFinance) || !has(RoleAdminSupervisorConst, IncorporationFinance) || !has(RoleAdminGerencia, IncorporationFinance) {
+		t.Error("los márgenes y el tarifario son del supervisor y la gerencia, no del asistente")
+	}
+	if !has(RoleAdminAdministrador, IncorporationManage) || !has(RoleAdminGerencia, IncorporationView) || has(RoleAdminGerencia, IncorporationManage) {
+		t.Error("el administrador de Administración edita; la gerencia solo ve")
+	}
+	for _, rc := range []string{RoleAdministrador, RoleSupervisor, RoleContador, RoleAsistente, RoleGerencia} {
+		if has(rc, IncorporationView) {
+			t.Errorf("el rol de Contabilidad %s no debe ver constitución de empresas", rc)
 		}
 	}
 }

@@ -15,6 +15,8 @@ const (
 	RoleAdminEncargadoArchivos = "encargado_archivos"
 	RoleAdminAdministrador     = "administrador_administracion"
 	RoleAdminGerencia          = "gerencia_administracion"
+	RoleAdminConstitucion      = "constitucion_administracion"
+	RoleAdminSupervisorConst   = "supervisor_constitucion"
 	// Estudio.
 	RoleEstudioAdministrador = "administrador_estudio"
 	RoleEstudioFacturacion   = "facturacion_estudio"
@@ -25,7 +27,7 @@ func RoleArea(roleCode string) string {
 	switch roleCode {
 	case RoleSuperusuario:
 		return AreaTodas
-	case RoleEmisorComprobantes, RoleAdminEncargadoArchivos, RoleAdminAdministrador, RoleAdminGerencia:
+	case RoleEmisorComprobantes, RoleAdminEncargadoArchivos, RoleAdminAdministrador, RoleAdminGerencia, RoleAdminConstitucion, RoleAdminSupervisorConst:
 		return AreaAdministracion
 	case RoleEstudioAdministrador, RoleEstudioFacturacion:
 		return AreaEstudio
@@ -109,12 +111,22 @@ func adminEncargadoArchivosCodes() []string {
 	return pickExisting(BooksView, BooksManage, BooksLoan, BooksCatalog, SettingsFirmBrandingView)
 }
 
+// Asistente de constitución: abre y edita expedientes (no anula ni reabre). Ver y editar; sin catálogos.
+func adminConstitucionCodes() []string {
+	return pickExisting(IncorporationView, IncorporationManage, SettingsFirmBrandingView)
+}
+
+// Supervisor de constitución: además anula, reabre y administra notarías.
+func adminSupervisorConstCodes() []string {
+	return pickExisting(IncorporationView, IncorporationManage, IncorporationSupervise, IncorporationCatalog, IncorporationFinance, SettingsFirmBrandingView)
+}
+
 func adminAdministradorCodes() []string { return RoleAssignableCodes(AreaAdministracion) }
 
 func adminGerenciaCodes() []string {
 	return pickExisting(
 		AdminSalesHistory, AdminSalesHistoryAll, AdminProductsView, AdminProductCategoriesView,
-		BooksView, AdminCalendarView, AdminBirthdaysView,
+		BooksView, AdminCalendarView, AdminBirthdaysView, IncorporationView, IncorporationFinance,
 		SettingsFirmBrandingView, // membrete del PDF de los comprobantes
 	)
 }

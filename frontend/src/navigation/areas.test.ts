@@ -221,6 +221,7 @@ describe('áreas del ERP', () => {
       P.adminCalendarView,
       P.adminBirthdaysView,
       P.booksView,
+      P.incorporationView,
       P.financeCalendarView,
     ]);
     const accounting = AREAS.find((a) => a.id === 'contabilidad')!;

@@ -40,6 +40,16 @@ import Login from './pages/Login';
 import OpenSunatBridge from './pages/OpenSunatBridge';
 import ModuleComingSoon from './pages/ModuleComingSoon';
 import AdminSectionPlaceholder from './pages/AdminSectionPlaceholder';
+import IncorporationPage from './pages/administracion/IncorporationPage';
+import IncorporationFilePage from './pages/administracion/IncorporationFilePage';
+import IncorporationCollectionsPage from './pages/administracion/IncorporationCollectionsPage';
+import IncorporationControlPage from './pages/administracion/IncorporationControlPage';
+import IncorporationVouchersPage from './pages/administracion/IncorporationVouchersPage';
+import IncorporationTariffPage from './pages/administracion/IncorporationTariffPage';
+import IncorporationImportPage from './pages/administracion/IncorporationImportPage';
+import IncorporationCertificatesPage from './pages/administracion/IncorporationCertificatesPage';
+import IncorporationSunarpPage from './pages/administracion/IncorporationSunarpPage';
+import IncorporationTemplatesPage from './pages/administracion/IncorporationTemplatesPage';
 import AdminBirthdaysPage from './pages/administracion/AdminBirthdaysPage';
 import BooksPage from './pages/administracion/BooksPage';
 import BookLoansPage from './pages/administracion/BookLoansPage';
@@ -156,6 +166,16 @@ function App() {
             <Route path="administracion/ventas/historial" element={guard(P.adminSalesHistory, <PosHistory />)} />
             <Route path="ventas" element={guard(P.salesEmit, <PosSale area="contabilidad" />)} />
             <Route path="ventas/historial" element={guard(P.salesHistory, <PosHistory area="contabilidad" />)} />
+            <Route path="administracion/constitucion-empresas" element={guard(P.incorporationView, <IncorporationPage />)} />
+            <Route path="administracion/constitucion-cobranzas" element={guard(P.incorporationView, <IncorporationCollectionsPage />)} />
+            <Route path="administracion/constitucion-comprobantes" element={guard(P.incorporationView, <IncorporationVouchersPage />)} />
+            <Route path="administracion/constitucion-tarifario" element={guard(P.incorporationView, <IncorporationTariffPage />)} />
+            <Route path="administracion/constitucion-carga" element={guard(P.incorporationCatalog, <IncorporationImportPage />)} />
+            <Route path="administracion/constitucion-control" element={guard(P.incorporationView, <IncorporationControlPage />)} />
+            <Route path="administracion/constitucion-certificados" element={guard(P.incorporationView, <IncorporationCertificatesPage />)} />
+            <Route path="administracion/constitucion-sunarp" element={guard(P.incorporationView, <IncorporationSunarpPage />)} />
+            <Route path="administracion/constitucion-plantillas" element={guard(P.incorporationView, <IncorporationTemplatesPage />)} />
+            <Route path="administracion/constitucion-empresas/:id" element={guard(P.incorporationView, <IncorporationFilePage />)} />
             <Route path="administracion/:slug" element={guard(P.accessAdministration, <AdminSectionPlaceholder />)} />
             <Route path="logout" element={<Logout />} />
             <Route path="dashboard" element={guard(P.dashboardView, <Dashboard />)} />

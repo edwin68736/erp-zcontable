@@ -1,8 +1,11 @@
 import client from '../api/client';
 import type { BirthdayCardTemplate } from '../utils/birthdayCard';
+import { legacyToDesign, presetDesign, type CardDesign } from '../utils/cardDesign';
 
 export interface BirthdayCardData {
-  /** null = el estudio aún no personalizó la tarjeta (se usa la plantilla por defecto). */
+  /** Diseño libre guardado por el editor; null = aún no se usó el editor. */
+  design: CardDesign | null;
+  /** Plantilla fija anterior: solo viene si no hay diseño, para convertirla al abrir el editor. */
   template: BirthdayCardTemplate | null;
   background_url: string;
   logo_url: string;
@@ -22,15 +25,24 @@ export const birthdayCardService = {
     return res.data.data;
   },
 
-  async save(template: BirthdayCardTemplate): Promise<BirthdayCardData> {
-    const res = await client.put<{ data: BirthdayCardData }>('/settings/birthday-card', template);
+  async save(design: CardDesign): Promise<BirthdayCardData> {
+    const res = await client.put<{ data: BirthdayCardData }>('/settings/birthday-card', design);
     return res.data.data;
   },
 
-  async uploadBackground(file: File): Promise<BirthdayCardData> {
+  /** Sube una imagen para usarla en el diseño; devuelve su ruta. */
+  async uploadAsset(file: File): Promise<string> {
     const form = new FormData();
     form.append('file', file);
-    const res = await client.post<{ data: BirthdayCardData }>('/settings/birthday-card/background', form);
-    return res.data.data;
+    const res = await client.post<{ data: { url: string } }>('/settings/birthday-card/assets', form);
+    return res.data.data.url;
   },
 };
+
+/** Diseño con el que se dibuja la tarjeta: el guardado por el editor, la plantilla fija anterior convertida, o la plantilla de partida. */
+export function designFromCard(data: BirthdayCardData): CardDesign {
+  if (data.design) return data.design;
+  const firm = data.firm_name || undefined;
+  if (data.template) return legacyToDesign(data.template, data.background_url, firm);
+  return presetDesign('globos', firm);
+}

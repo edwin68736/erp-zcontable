@@ -14,6 +14,7 @@ import {
   resolveActivityWorkspace,
 } from '../navigation/activityRoutes';
 import { formatAmount, formatTime } from '../utils/format';
+import { incorporationCertService, type CertAlerts } from '../services/incorporation';
 import { useBuzonUnread } from '../utils/buzonUnread';
 import TaskIndicator from '../components/TaskIndicator';
 
@@ -49,6 +50,8 @@ const Header = ({
   const [lastNotificationsFetchAt, setLastNotificationsFetchAt] = useState<number | null>(null);
   const canSupervisorNotif = useMemo(() => auth.hasPermission(P.supervisorsNotificationsView), []);
   const canDashboard = useMemo(() => auth.hasPermission(P.dashboardView), []);
+  const canIncorporation = useMemo(() => auth.hasPermission(P.incorporationView), []);
+  const [certAlerts, setCertAlerts] = useState<CertAlerts | null>(null);
   const canBuzon = useMemo(() => auth.hasPermission(P.companyCredentialsView), []);
   const { data: buzonUnread } = useBuzonUnread(canBuzon);
   const canSearchCompanies = useMemo(() => auth.hasPermission(P.companiesView), []);
@@ -121,6 +124,10 @@ const Header = ({
       setNotificationsLoading(true);
       setNotificationsError('');
       const tasks: Promise<void>[] = [fetchSupervisorNotifications()];
+      if (canIncorporation) {
+        // Los certificados por vencer no deben romper la campana si falla esta consulta.
+        tasks.push(incorporationCertService.alerts().then(setCertAlerts).catch(() => setCertAlerts(null)));
+      }
       if (canDashboard) {
         tasks.unshift(
           client.get<DashboardData>('/dashboard').then((response) => {
@@ -162,7 +169,7 @@ const Header = ({
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [canSupervisorNotif, canDashboard]);
+  }, [canSupervisorNotif, canDashboard, canIncorporation]);
 
   const financeNotificationsCount = useMemo(() => {
     const debt = dashboardData?.DebtCompaniesCount ?? dashboardData?.TopDebtors?.length ?? 0;
@@ -174,8 +181,9 @@ const Header = ({
   const supervisorUnreadCount = supervisorNotifications.length;
 
   const buzonUnreadCount = canBuzon ? (buzonUnread?.total ?? 0) : 0;
+  const certAlertsCount = canIncorporation && certAlerts ? certAlerts.expiring + certAlerts.expired + certAlerts.packages_expiring : 0;
 
-  const notificationsCount = financeNotificationsCount + (canSupervisorNotif ? supervisorUnreadCount : 0) + buzonUnreadCount;
+  const notificationsCount = financeNotificationsCount + (canSupervisorNotif ? supervisorUnreadCount : 0) + buzonUnreadCount + certAlertsCount;
 
   return (
     <header className="relative z-50 bg-white/70 backdrop-blur rounded-2xl shadow-[0_12px_30px_-18px_rgba(15,23,42,0.35)] border border-slate-200/60 px-4 py-1.5 flex items-center justify-between mb-2 flex-shrink-0">
@@ -337,6 +345,22 @@ const Header = ({
                           </Link>
                         ))}
                       </div>
+                      <div className="h-px bg-slate-100 my-1" />
+                    </div>
+                  ) : null}
+                  {certAlertsCount > 0 && certAlerts ? (
+                    <div className="px-2 py-2">
+                      <div className="flex items-center justify-between mb-2">
+                        <p className="text-2xs font-bold uppercase tracking-wider text-slate-400">Constitución · certificados digitales</p>
+                        <Link to="/administracion/constitucion-certificados" className="text-2xs font-semibold text-primary-700 hover:text-primary-800" onClick={() => setIsNotificationsOpen(false)}>
+                          Ver certificados
+                        </Link>
+                      </div>
+                      <ul className="mb-2 space-y-1 px-3 text-xs text-slate-700">
+                        {certAlerts.expired > 0 ? <li><strong className="text-red-700">{certAlerts.expired}</strong> vencido{certAlerts.expired === 1 ? '' : 's'}</li> : null}
+                        {certAlerts.expiring > 0 ? <li><strong className="text-amber-700">{certAlerts.expiring}</strong> por vencer</li> : null}
+                        {certAlerts.packages_expiring > 0 ? <li><strong className="text-amber-700">{certAlerts.packages_expiring}</strong> paquete{certAlerts.packages_expiring === 1 ? '' : 's'} por vencer</li> : null}
+                      </ul>
                       <div className="h-px bg-slate-100 my-1" />
                     </div>
                   ) : null}

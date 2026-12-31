@@ -80,6 +80,9 @@ func SeedRBAC(db *gorm.DB) error {
 	if err := backfillBooks(db); err != nil {
 		return err
 	}
+	if err := backfillIncorporation(db); err != nil {
+		return err
+	}
 	if err := backfillAdminCalendarBirthdays(db); err != nil {
 		return err
 	}
@@ -245,6 +248,8 @@ func seedRBACSystemRoles(db *gorm.DB) error {
 		{Code: rbac.RoleAdminEncargadoArchivos, Name: "Encargado de archivos", Description: "Administración — libros y archivos contables de los clientes", IsSystem: true},
 		{Code: rbac.RoleAdminAdministrador, Name: "Administrador de Administración", Description: "Administración — todos los permisos del área", IsSystem: true},
 		{Code: rbac.RoleAdminGerencia, Name: "Gerencia de Administración", Description: "Administración — ver ventas, catálogos y calendario sin modificarlos", IsSystem: true},
+		{Code: rbac.RoleAdminConstitucion, Name: "Asistente de constitución", Description: "Administración — abre y lleva los expedientes de constitución de empresas", IsSystem: true},
+		{Code: rbac.RoleAdminSupervisorConst, Name: "Supervisor de constitución", Description: "Administración — supervisa constituciones: anula, reabre y administra notarías", IsSystem: true},
 		// Estudio.
 		{Code: rbac.RoleEstudioAdministrador, Name: "Administrador del estudio", Description: "Estudio — usuarios, roles, seguridad y configuración general", IsSystem: true},
 		{Code: rbac.RoleEstudioFacturacion, Name: "Facturación", Description: "Estudio — series y facturación electrónica de cada área", IsSystem: true},
@@ -644,6 +649,21 @@ func backfillCompaniesManagerUpdate(db *gorm.DB) error {
 func backfillBooks(db *gorm.DB) error {
 	for _, code := range []string{rbac.BooksView, rbac.BooksManage, rbac.BooksLoan, rbac.BooksCatalog} {
 		if err := backfillPermissionOnce(db, "rbac_books_"+legacyName(code)+"_v1", code, nil, []string{rbac.RoleAdministrador}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// backfillIncorporation Constitución de empresas: una sola vez, para el Administrador de Administración (todo el módulo) y la
+// Gerencia de Administración (solo ver). Los roles nuevos de constitución nacen con sus permisos al sembrarse.
+func backfillIncorporation(db *gorm.DB) error {
+	for _, code := range []string{rbac.IncorporationView, rbac.IncorporationManage, rbac.IncorporationSupervise, rbac.IncorporationCatalog, rbac.IncorporationFinance} {
+		roles := []string{rbac.RoleAdminAdministrador}
+		if code == rbac.IncorporationView || code == rbac.IncorporationFinance {
+			roles = append(roles, rbac.RoleAdminGerencia)
+		}
+		if err := backfillPermissionOnce(db, "rbac_incorporation_"+legacyName(code)+"_v1", code, nil, roles); err != nil {
 			return err
 		}
 	}

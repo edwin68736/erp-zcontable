@@ -275,3 +275,71 @@ func TestNewDebt_DeudaIndependienteSumaAlTotalDeLaLiquidacion(t *testing.T) {
 		t.Fatalf("el total debía incluir la deuda vinculada: %v", reload.TotalGeneral)
 	}
 }
+
+// Línea de catálogo: la deuda nueva queda con su ítem enlazado al producto, la cantidad y el precio unitario (monto ÷ cantidad).
+func TestNewDebt_ConProductoDelCatalogo(t *testing.T) {
+	db := setupOverpaymentTestDB(t)
+	if err := db.AutoMigrate(&models.Product{}); err != nil {
+		t.Skipf("no se pudo migrar el catálogo en SQLite: %v", err)
+	}
+	co := models.Company{RUC: "20910000012", BusinessName: "Catálogo Co"}
+	db.Create(&co)
+	nombre := "Certificado adicional"
+	prod := models.Product{Name: &nombre}
+	if err := db.Create(&prod).Error; err != nil {
+		t.Skipf("no se pudo crear el producto en SQLite: %v", err)
+	}
+	ts, existing := seedIssuedSettlement(t, db, co.ID, 100)
+
+	line := PaymentAllocationInput{NewDebt: &NewDebtInput{Description: "Certificado adicional", Amount: 150, ProductID: &prod.ID, Quantity: 3}}
+	if _, err := NewPaymentService().CreateFromParams(&PaymentCreateParams{
+		CompanyID: co.ID, Amount: 250, Type: "applied", TaxSettlementID: &ts.ID,
+		Allocations: []PaymentAllocationInput{{DocumentID: existing.ID, Amount: 100}, line},
+	}); err != nil {
+		t.Fatalf("CreateFromParams: %v", err)
+	}
+	var item models.DocumentItem
+	if err := db.Where("product_id = ?", prod.ID).First(&item).Error; err != nil {
+		t.Fatalf("debía existir el ítem enlazado al producto: %v", err)
+	}
+	if item.Quantity != 3 || item.UnitPrice != 50 || item.Amount != 150 {
+		t.Fatalf("ítem: cantidad=%v precio=%v monto=%v (esperado 3 × 50 = 150)", item.Quantity, item.UnitPrice, item.Amount)
+	}
+	var doc models.Document
+	db.First(&doc, item.DocumentID)
+	if doc.TotalAmount != 150 || doc.Status != "pagado" {
+		t.Fatalf("deuda: total=%v estado=%s", doc.TotalAmount, doc.Status)
+	}
+
+	// Sin liquidación: deuda manual con su único ítem enlazado.
+	if _, err := NewPaymentService().CreateFromParams(&PaymentCreateParams{
+		CompanyID: co.ID, Amount: 40, Type: "applied",
+		Allocations: []PaymentAllocationInput{{NewDebt: &NewDebtInput{Description: "Otro", Amount: 40, ProductID: &prod.ID}}},
+	}); err != nil {
+		t.Fatalf("CreateFromParams manual: %v", err)
+	}
+	var n int64
+	db.Model(&models.DocumentItem{}).Where("product_id = ? AND quantity = 1 AND unit_price = 40", prod.ID).Count(&n)
+	if n != 1 {
+		t.Fatalf("la deuda manual debía quedar con 1 ítem del producto (cant. 1 × 40), hay %d", n)
+	}
+
+	// Producto inexistente: el pago completo se deshace.
+	bad := uint(99999)
+	before := countPayments(db, co.ID)
+	if _, err := NewPaymentService().CreateFromParams(&PaymentCreateParams{
+		CompanyID: co.ID, Amount: 10, Type: "applied",
+		Allocations: []PaymentAllocationInput{{NewDebt: &NewDebtInput{Description: "X", Amount: 10, ProductID: &bad}}},
+	}); err == nil || !strings.Contains(err.Error(), "producto") {
+		t.Fatalf("debía rechazar el producto inexistente, err=%v", err)
+	}
+	if countPayments(db, co.ID) != before {
+		t.Fatal("el pago no debía guardarse si el producto no existe")
+	}
+}
+
+func countPayments(db *gorm.DB, companyID uint) int64 {
+	var n int64
+	db.Model(&models.Payment{}).Where("company_id = ?", companyID).Count(&n)
+	return n
+}

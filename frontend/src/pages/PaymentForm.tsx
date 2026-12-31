@@ -19,6 +19,8 @@ import type { Company, Document } from '../types/dashboard';
 import SearchableSelect from '../components/SearchableSelect';
 import TukifacIssueLinksDialog from '../components/TukifacIssueLinksDialog';
 import PosReceiptModal from '../components/pos/PosReceiptModal';
+import ProductPickerModal from '../components/ProductPickerModal';
+import { productLabel, productUnitPrice } from '../components/productPickerUtils';
 import PageHeading from '../components/ui/PageHeading';
 import Input from '../components/ui/Input';
 import { configService } from '../services/config';
@@ -140,7 +142,20 @@ function debtSelectSearchTextFromSuggestion(l: SettlementPaymentSuggestion): str
 }
 
 /** Línea de imputación manual: una deuda existente (`doc`) o, con `newDebt`, una deuda nueva que se crea al guardar el pago. */
-type ManualAllocRow = { key: string; doc: string; amt: string; newDebt?: { description: string; period: string } };
+type ManualAllocRow = {
+  key: string;
+  doc: string;
+  amt: string;
+  /** Con `productId` la deuda nueva viene del catálogo: su monto es cantidad × precio unitario. */
+  newDebt?: { description: string; period: string; productId?: number; qty?: string; unit?: string };
+};
+
+/** Monto de una línea de catálogo: cantidad × precio unitario, a 2 decimales (vacío si falta alguno). */
+const catalogLineAmount = (qty: string, unit: string): string => {
+  const q = Number(qty);
+  const u = Number(unit);
+  return Number.isFinite(q) && q > 0 && Number.isFinite(u) && u > 0 ? (Math.round(q * u * 100) / 100).toFixed(2) : '';
+};
 
 /** ¿La línea tiene deuda (existente o nueva) y monto? */
 const isFilledAllocRow = (l: ManualAllocRow): boolean => (l.newDebt ? l.newDebt.description.trim() !== '' : l.doc.trim() !== '') && Number(l.amt) > 0;
@@ -202,6 +217,7 @@ const PaymentForm = () => {
   const [description, setDescription] = useState('');
   const [notes, setNotes] = useState('');
   const [applyMode, setApplyMode] = useState<'single' | 'fifo' | 'manual'>('single');
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [manualAlloc, setManualAlloc] = useState<ManualAllocRow[]>([{ key: newManualAllocKey(), doc: '', amt: '' }]);
   /** Pago vinculado a liquidación emitida (precarga imputaciones; se anula si cambia la empresa). */
   const [settlementLink, setSettlementLink] = useState<{ id: number; companyId: number; number: string } | null>(null);
@@ -702,6 +718,7 @@ const PaymentForm = () => {
                   description: l.newDebt.description.trim(),
                   amount: Number(l.amt),
                   ...(l.newDebt.period.trim() ? { accounting_period: l.newDebt.period.trim() } : {}),
+                  ...(l.newDebt.productId ? { product_id: l.newDebt.productId, quantity: Number(l.newDebt.qty) || 1 } : {}),
                 },
               }
             : { document_id: Number(l.doc), amount: Number(l.amt) },
@@ -980,6 +997,48 @@ const PaymentForm = () => {
                               className="w-full min-w-0 px-3 py-2.5 md:py-2 rounded-lg border border-slate-300 text-sm"
                             />
                           </div>
+                          {row.newDebt.productId ? (
+                            <div className="col-span-3 flex flex-wrap items-end gap-3">
+                              <label className="text-xs font-medium text-slate-600">
+                                Cantidad
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="1"
+                                  aria-label="Cantidad del producto"
+                                  value={row.newDebt.qty ?? '1'}
+                                  onChange={(ev) => {
+                                    const n = [...manualAlloc];
+                                    const nd = n[idx].newDebt as NonNullable<ManualAllocRow['newDebt']>;
+                                    n[idx] = { ...n[idx], newDebt: { ...nd, qty: ev.target.value }, amt: catalogLineAmount(ev.target.value, nd.unit ?? '') };
+                                    setManualAlloc(n);
+                                  }}
+                                  className="mt-1 block w-24 px-2 py-2 rounded-lg border border-slate-300 text-sm text-right tabular-nums"
+                                />
+                              </label>
+                              <label className="text-xs font-medium text-slate-600">
+                                Precio unitario
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  aria-label="Precio unitario del producto"
+                                  value={row.newDebt.unit ?? ''}
+                                  onChange={(ev) => {
+                                    const n = [...manualAlloc];
+                                    const nd = n[idx].newDebt as NonNullable<ManualAllocRow['newDebt']>;
+                                    n[idx] = { ...n[idx], newDebt: { ...nd, unit: ev.target.value }, amt: catalogLineAmount(nd.qty ?? '1', ev.target.value) };
+                                    setManualAlloc(n);
+                                  }}
+                                  className="mt-1 block w-32 px-2 py-2 rounded-lg border border-slate-300 text-sm text-right tabular-nums"
+                                />
+                              </label>
+                              <span className="pb-2 text-xs text-slate-500">
+                                <i className="fas fa-book mr-1" aria-hidden />
+                                Del catálogo · el monto es cantidad × precio
+                              </span>
+                            </div>
+                          ) : null}
                           <input
                             type="month"
                             aria-label="Periodo de la nueva deuda"
@@ -1016,6 +1075,8 @@ const PaymentForm = () => {
                         type="number"
                         step="0.01"
                         placeholder={row.newDebt ? 'Monto de la deuda' : 'Monto a imputar'}
+                        readOnly={!!row.newDebt?.productId}
+                        title={row.newDebt?.productId ? 'Se calcula con la cantidad y el precio unitario' : undefined}
                         value={row.amt}
                         onChange={(ev) => {
                           const n = [...manualAlloc];
@@ -1069,6 +1130,16 @@ const PaymentForm = () => {
                         onClick={() => setManualAlloc([...manualAlloc, { key: newManualAllocKey(), doc: '', amt: '', newDebt: { description: '', period: '' } }])}
                       >
                         + Nueva deuda
+                      </button>
+                      {' · '}
+                      <button
+                        type="button"
+                        disabled={!companyId}
+                        title="Elige un producto o servicio del catálogo: se crea como deuda nueva y se cobra con este pago"
+                        className="text-xs font-medium text-primary-700 hover:text-primary-800 disabled:cursor-not-allowed disabled:text-slate-400"
+                        onClick={() => setCatalogOpen(true)}
+                      >
+                        + Producto del catálogo
                       </button>
                     </>
                   ) : null}
@@ -1360,6 +1431,27 @@ const PaymentForm = () => {
         </footer>
       </form>
       )}
+
+      <ProductPickerModal
+        open={catalogOpen}
+        onClose={() => setCatalogOpen(false)}
+        onPick={(p) => {
+          const unit = productUnitPrice(p);
+          const unitTxt = unit > 0 ? unit.toFixed(2) : '';
+          setManualAlloc((prev) => {
+            const row: ManualAllocRow = {
+              key: newManualAllocKey(),
+              doc: '',
+              amt: catalogLineAmount('1', unitTxt),
+              newDebt: { description: productLabel(p), period: '', productId: p.id, qty: '1', unit: unitTxt },
+            };
+            // Si la única línea está vacía, el producto la reemplaza.
+            const onlyEmpty = prev.length === 1 && !prev[0].newDebt && !prev[0].doc && !prev[0].amt;
+            return onlyEmpty ? [row] : [...prev, row];
+          });
+          setCatalogOpen(false);
+        }}
+      />
     </div>
   );
 };

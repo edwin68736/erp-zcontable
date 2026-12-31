@@ -29,45 +29,63 @@ func (ctrl *BirthdayCardController) GetAPI(c fiber.Ctx) error {
 }
 
 func (ctrl *BirthdayCardController) SaveAPI(c fiber.Ctx) error {
-	var body services.BirthdayCardTemplate
+	var body services.CardDesign
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Datos inválidos"})
 	}
-	data, err := ctrl.svc.Save(body)
+	data, err := ctrl.svc.SaveDesign(body)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(fiber.Map{"data": data})
 }
 
-// UploadBackgroundAPI sube la imagen de fondo propia de la tarjeta.
-func (ctrl *BirthdayCardController) UploadBackgroundAPI(c fiber.Ctx) error {
+// storeImage guarda la imagen subida en el almacenamiento del estudio y devuelve su ruta pública (o el error con su código).
+func (ctrl *BirthdayCardController) storeImage(c fiber.Ctx, prefix string) (string, int, string) {
 	fh, err := c.FormFile("file")
 	if err != nil || fh == nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Archivo inválido"})
+		return "", fiber.StatusBadRequest, "Archivo inválido"
 	}
 	if fh.Size <= 0 || fh.Size > 10*1024*1024 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "La imagen excede el tamaño permitido (10 MB)"})
+		return "", fiber.StatusBadRequest, "La imagen excede el tamaño permitido (10 MB)"
 	}
 	ext := strings.ToLower(filepath.Ext(fh.Filename))
 	switch ext {
 	case ".png", ".jpg", ".jpeg", ".webp":
 	default:
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Formato no permitido: use PNG, JPG o WebP"})
+		return "", fiber.StatusBadRequest, "Formato no permitido: use PNG, JPG o WebP"
 	}
 	token, err := randomHex(12)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "No se pudo procesar el archivo"})
+		return "", fiber.StatusInternalServerError, "No se pudo procesar el archivo"
 	}
-	fileName := "birthday_bg_" + token + ext
+	fileName := prefix + token + ext
 	storagePath := filepath.Join(config.AppConfig.StoragePath, "firm", fileName)
 	if err := os.MkdirAll(filepath.Dir(storagePath), 0755); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "No se pudo crear el almacenamiento"})
+		return "", fiber.StatusInternalServerError, "No se pudo crear el almacenamiento"
 	}
 	if err := c.SaveFile(fh, storagePath); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "No se pudo guardar el archivo"})
+		return "", fiber.StatusInternalServerError, "No se pudo guardar el archivo"
 	}
-	data, err := ctrl.svc.SetBackground("/" + path.Join("storage", "firm", fileName))
+	return "/" + path.Join("storage", "firm", fileName), 0, ""
+}
+
+// UploadAssetAPI sube una imagen para usarla en el diseño (fondo o elemento) y devuelve su ruta.
+func (ctrl *BirthdayCardController) UploadAssetAPI(c fiber.Ctx) error {
+	url, status, msg := ctrl.storeImage(c, "birthday_asset_")
+	if msg != "" {
+		return c.Status(status).JSON(fiber.Map{"error": msg})
+	}
+	return c.JSON(fiber.Map{"data": fiber.Map{"url": url}})
+}
+
+// UploadBackgroundAPI sube la imagen de fondo propia de la tarjeta (diseño antiguo de plantilla fija).
+func (ctrl *BirthdayCardController) UploadBackgroundAPI(c fiber.Ctx) error {
+	url, status, msg := ctrl.storeImage(c, "birthday_bg_")
+	if msg != "" {
+		return c.Status(status).JSON(fiber.Map{"error": msg})
+	}
+	data, err := ctrl.svc.SetBackground(url)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}

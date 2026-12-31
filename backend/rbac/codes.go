@@ -23,6 +23,13 @@ const (
 	BooksLoan    = "administracion.books.loan"    // entregar libros a un cliente y recibir su devolución
 	BooksCatalog = "administracion.books.catalog" // administrar los tipos de libro
 
+	// Área Administración → Constitución de empresas: expedientes de constitución de sociedades (reemplaza el Excel de control).
+	IncorporationView      = "administracion.incorporation.view"      // ver los expedientes
+	IncorporationManage    = "administracion.incorporation.manage"    // abrir y editar expedientes, abandonarlos
+	IncorporationSupervise = "administracion.incorporation.supervise" // anular y reabrir expedientes, reasignar
+	IncorporationCatalog   = "administracion.incorporation.catalog"   // notarías y catálogos del módulo
+	IncorporationFinance   = "administracion.incorporation.finance"   // márgenes, resultados y tarifario de constitución
+
 	DashboardView = "contabilidad.dashboard.view"
 
 	SettingsFirmView            = "estudio.settings.firm_view"

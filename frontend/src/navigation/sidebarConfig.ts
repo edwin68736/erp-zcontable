@@ -124,7 +124,6 @@ export const COMING_SOON_BY_OPERATIONAL_ID: Record<
 
 /** Pantallas «En construcción» de Administración: /administracion/:slug (ver pages/AdminSectionPlaceholder.tsx). */
 export const ADMIN_SECTIONS: Record<string, { title: string; moduleId: OperationalModuleId }> = {
-  'constitucion-empresas': { title: 'Constitución de empresas', moduleId: 'incorporation' },
   finanzas: { title: 'Finanzas', moduleId: 'adminFinance' },
 };
 
@@ -447,8 +446,30 @@ export const OPERATIONAL_MODULES: OperationalModuleConfig[] = [
       },
     ],
   },
-  // Aún sin funciones: cada uno abre una pantalla «En construcción».
-  adminPlaceholderModule('incorporation', 'Constitución de empresas', 'fas fa-landmark'),
+  {
+    // Constitución de empresas: expedientes por plan en una grilla tipo Excel (reemplaza el Excel de control del estudio).
+    id: 'incorporation',
+    label: 'Constitución de empresas',
+    icon: 'fas fa-landmark',
+    entries: [
+      {
+        type: 'group',
+        label: 'Constitución de empresas',
+        items: [
+          { to: '/administracion/constitucion-empresas', icon: 'fas fa-table-list', label: 'Expedientes', permission: P.incorporationView },
+          { to: '/administracion/constitucion-control', icon: 'fas fa-gauge-high', label: 'Control', permission: P.incorporationView },
+          { to: '/administracion/constitucion-cobranzas', icon: 'fas fa-hand-holding-dollar', label: 'Cobranzas', permission: P.incorporationView },
+          { to: '/administracion/constitucion-certificados', icon: 'fas fa-id-card', label: 'Certificados', permission: P.incorporationView },
+          { to: '/administracion/constitucion-sunarp', icon: 'fas fa-landmark', label: 'Títulos SUNARP', permission: P.incorporationView },
+          { to: '/administracion/constitucion-comprobantes', icon: 'fas fa-receipt', label: 'Comprobantes', permission: P.incorporationView },
+          { to: '/administracion/constitucion-tarifario', icon: 'fas fa-tags', label: 'Tarifario', permission: P.incorporationView },
+          { to: '/administracion/constitucion-carga', icon: 'fas fa-file-import', label: 'Carga inicial', permission: P.incorporationCatalog },
+          { to: '/administracion/constitucion-plantillas', icon: 'fas fa-file-word', label: 'Plantillas', permission: P.incorporationView },
+        ],
+      },
+    ],
+  },
+  // Aún sin funciones: abre una pantalla «En construcción».
   {
     // Archivos contables: inventario de libros de las empresas, con código de barras, entregas y devoluciones.
     id: 'accountingFiles',

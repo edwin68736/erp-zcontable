@@ -107,7 +107,24 @@ func main() {
 		log.Printf("ERROR seed tipos de libro: %v", err)
 	}
 
-	app := fiber.New()
+	if err := services.SeedIncorporation(database.DB); err != nil {
+		log.Printf("ERROR seed constitución de empresas: %v", err)
+	}
+	if err := services.SeedIncorporationModifications(database.DB); err != nil {
+		log.Printf("ERROR seed modificaciones: %v", err)
+	}
+	if err := services.SeedIncorporationPlans(database.DB); err != nil {
+		log.Printf("ERROR seed planes de constitución: %v", err)
+	}
+	if err := services.SeedIncorporationChecklist(database.DB); err != nil {
+		log.Printf("ERROR seed checklist de constitución: %v", err)
+	}
+	if err := services.SeedIncorporationTiers(database.DB); err != nil {
+		log.Printf("ERROR seed tarifario de constitución: %v", err)
+	}
+
+	// 16 MB: los archivos de la carpeta de un expediente de constitución llegan a 15 MB (el tope por defecto de Fiber es 4 MB).
+	app := fiber.New(fiber.Config{BodyLimit: 16 * 1024 * 1024})
 
 	app.Use(middleware.SecurityHeaders())
 	app.Use(cors.New(cors.Config{
@@ -124,6 +141,8 @@ func main() {
 		})
 	})
 
+	// Los documentos de constitución (DNI, partidas, plantillas, generados) NO se publican: solo se bajan por la API con sesión y permiso.
+	app.Use("/storage/incorporation", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusNotFound) })
 	app.Use("/storage", middleware.StorageHeaders(), static.New(config.AppConfig.StoragePath))
 
 	// App Android de clientes (/api/client/v1): va ANTES de routes.Setup porque el grupo /api del personal instala su JWT

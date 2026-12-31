@@ -1,18 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { saveAs } from 'file-saver';
-import BirthdayCardPreview from '../../components/birthday/BirthdayCardPreview';
+import CardCanvas from '../../components/birthday/CardCanvas';
 import Button from '../../components/ui/Button';
 import type { AdminBirthdayRow } from '../../services/adminArea';
-import type { BirthdayCardData } from '../../services/birthdayCard';
-import {
-  BIRTHDAY_CARD_LIMITS,
-  birthdayCardFileName,
-  birthdayCardShareText,
-  canvasToPngBlob,
-  defaultBirthdayCardTemplate,
-  fillCardText,
-} from '../../utils/birthdayCard';
+import { designFromCard, type BirthdayCardData } from '../../services/birthdayCard';
+import { birthdayCardFileName, canvasToPngBlob } from '../../utils/birthdayCard';
+import { cardShareText, editableTexts, resolveElementText } from '../../utils/cardDesign';
 import { notify } from '../../utils/notify';
 
 interface BirthdayCardDialogProps {
@@ -28,18 +22,12 @@ const FIELD = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus
  * (nombre, mensaje y firma); lo que se cambie NO modifica el diseño de Ajustes.
  */
 const BirthdayCardDialog = ({ row, card, onClose }: BirthdayCardDialogProps) => {
-  const template = useMemo(() => card.template ?? defaultBirthdayCardTemplate(card.firm_name || undefined), [card]);
-  const original = useMemo(
-    () => ({
-      name: row.manager_name.trim(),
-      message: fillCardText(template.message, { gerente: row.manager_name, empresa: row.business_name }),
-      signature: template.signature,
-    }),
-    [template, row],
-  );
-  const [name, setName] = useState(original.name);
-  const [message, setMessage] = useState(original.message);
-  const [signature, setSignature] = useState(original.signature);
+  const design = useMemo(() => designFromCard(card), [card]);
+  const vars = useMemo(() => ({ gerente: row.manager_name, empresa: row.business_name }), [row]);
+  const fields = useMemo(() => editableTexts(design), [design]);
+  // Texto inicial de cada campo editable: el del diseño con el nombre y la empresa de esta tarjeta.
+  const original = useMemo(() => Object.fromEntries(fields.map((e) => [e.id, resolveElementText(e, vars)])), [fields, vars]);
+  const [values, setValues] = useState<Record<string, string>>(original);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [busy, setBusy] = useState(false);
 
@@ -51,8 +39,7 @@ const BirthdayCardDialog = ({ row, card, onClose }: BirthdayCardDialogProps) => 
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const content = useMemo(() => ({ title: template.title, name, message, signature }), [template.title, name, message, signature]);
-  const changed = name !== original.name || message !== original.message || signature !== original.signature;
+  const changed = fields.some((e) => values[e.id] !== original[e.id]);
 
   const toBlob = async (): Promise<Blob | null> => {
     const canvas = canvasRef.current;
@@ -95,7 +82,7 @@ const BirthdayCardDialog = ({ row, card, onClose }: BirthdayCardDialogProps) => 
 
   const copyText = async () => {
     try {
-      await navigator.clipboard.writeText(birthdayCardShareText(content));
+      await navigator.clipboard.writeText(cardShareText(design, vars, values));
       void notify.success('Mensaje copiado');
     } catch {
       void notify.warning('No se pudo copiar el mensaje', 'Seleccione el texto del mensaje y cópielo a mano.');
@@ -118,37 +105,32 @@ const BirthdayCardDialog = ({ row, card, onClose }: BirthdayCardDialogProps) => 
 
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 md:grid-cols-2">
           <div className="space-y-3">
-            <div>
-              <label htmlFor="bcd-name" className="mb-1 block text-xs font-medium text-slate-600">Nombre del gerente</label>
-              <input id="bcd-name" className={FIELD} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Ej. Sr. Juan Pérez" />
-            </div>
-            <div>
-              <label htmlFor="bcd-msg" className="mb-1 block text-xs font-medium text-slate-600">Mensaje</label>
-              <textarea id="bcd-msg" rows={5} className={FIELD} value={message} maxLength={BIRTHDAY_CARD_LIMITS.message} onChange={(e) => setMessage(e.target.value)} />
-            </div>
-            <div>
-              <label htmlFor="bcd-sig" className="mb-1 block text-xs font-medium text-slate-600">Firma</label>
-              <input id="bcd-sig" className={FIELD} value={signature} maxLength={BIRTHDAY_CARD_LIMITS.signature} onChange={(e) => setSignature(e.target.value)} />
-            </div>
+            {fields.length === 0 ? <p className="text-sm text-slate-600">Este diseño no tiene textos editables: se genera tal cual. Márquelos en Ajustes → Tarjeta de cumpleaños.</p> : null}
+            {fields.map((e, i) => {
+              const multiline = e.h > (e.size ?? 40) * 3 || (original[e.id] ?? '').length > 60;
+              const label = e.label?.trim() || `Texto ${i + 1}`;
+              return (
+                <div key={e.id}>
+                  <label htmlFor={`bcd-${e.id}`} className="mb-1 block text-xs font-medium text-slate-600">{label}</label>
+                  {multiline ? (
+                    <textarea id={`bcd-${e.id}`} rows={5} className={FIELD} value={values[e.id] ?? ''} maxLength={600} onChange={(ev) => setValues((v) => ({ ...v, [e.id]: ev.target.value }))} />
+                  ) : (
+                    <input id={`bcd-${e.id}`} className={FIELD} value={values[e.id] ?? ''} maxLength={120} onChange={(ev) => setValues((v) => ({ ...v, [e.id]: ev.target.value }))} />
+                  )}
+                </div>
+              );
+            })}
             <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-              <span>El diseño (fondo, colores y letra) se cambia en Ajustes → Tarjeta de cumpleaños.</span>
+              <span>El diseño (fondo, colores, letra y posiciones) se cambia en Ajustes → Tarjeta de cumpleaños.</span>
               {changed ? (
-                <button
-                  type="button"
-                  className="shrink-0 font-medium text-primary-700 hover:text-primary-800"
-                  onClick={() => {
-                    setName(original.name);
-                    setMessage(original.message);
-                    setSignature(original.signature);
-                  }}
-                >
+                <button type="button" className="shrink-0 font-medium text-primary-700 hover:text-primary-800" onClick={() => setValues(original)}>
                   Restaurar texto
                 </button>
               ) : null}
             </div>
           </div>
           <div>
-            <BirthdayCardPreview template={template} content={content} logoUrl={card.logo_url} backgroundUrl={card.background_url} canvasRef={canvasRef} />
+            <CardCanvas design={design} vars={vars} overrides={values} logoUrl={card.logo_url} canvasRef={canvasRef} />
           </div>
         </div>
 

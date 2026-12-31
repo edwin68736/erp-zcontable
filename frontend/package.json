@@ -13,6 +13,8 @@
   "dependencies": {
     "@fortawesome/fontawesome-free": "^6.5.1",
     "@react-pdf/renderer": "^4.3.2",
+    "@revolist/react-datagrid": "^4.35.0",
+    "@revolist/revogrid": "^4.35.0",
     "@zxing/browser": "^0.2.1",
     "@zxing/library": "^0.23.0",
     "axios": "^1.13.6",

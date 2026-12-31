@@ -1,0 +1,12 @@
+/* Grilla de Constitución de empresas (RevoGrid). Colores por estado, como el semáforo del Excel del estudio. */
+revo-grid.inc-grid { --revo-grid-header-bg: #f8fafc; font-size: 13px; }
+revo-grid.inc-grid .inc-ok { background: #c6efce !important; color: #006100; }
+revo-grid.inc-grid .inc-warn { background: #ffeb9c !important; color: #9c5700; }
+revo-grid.inc-grid .inc-info { background: #deeaf6 !important; color: #1e4e79; }
+revo-grid.inc-grid .inc-bad { background: #f4cccc !important; color: #cc0000; font-weight: 600; }
+revo-grid.inc-grid .inc-dead { background: #f1f5f9 !important; color: #64748b; text-decoration: line-through; }
+revo-grid.inc-grid .inc-code { font-family: ui-monospace, monospace; font-weight: 600; }
+revo-grid.inc-grid .inc-chip { display: inline-block; padding: 0 8px; border-radius: 9999px; font-size: 11px; line-height: 18px; background: #dbeafe; color: #1d4ed8; }
+revo-grid.inc-grid .inc-chip-muted { background: #f1f5f9; color: #64748b; }
+revo-grid.inc-grid .inc-open { border: 1px solid #cbd5e1; border-radius: 9999px; padding: 0 10px; font-size: 11px; line-height: 18px; background: #fff; cursor: pointer; white-space: nowrap; margin-left: 6px; }
+revo-grid.inc-grid .inc-open:hover { background: #f1f5f9; }
